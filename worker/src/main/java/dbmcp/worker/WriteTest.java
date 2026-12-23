@@ -5,8 +5,12 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** 使い捨ての表で、書き込みの拒否、取り消し、準備だけの検査を試す。 */
 final class WriteTest {
@@ -31,6 +35,8 @@ final class WriteTest {
                 if (create == null) attempt(c, "DROP TABLE " + table + "x");
                 r.put("create", create);
             }
+            // 使い捨ての表のほかに、権限を直接もらっている表がないか。調べられない製品では null。
+            case "privileges" -> r.put("writable", writable(c));
             case "rollback" -> {
                 c.setAutoCommit(false);
                 update(c, "INSERT INTO " + table + " VALUES (4)");
@@ -54,6 +60,25 @@ final class WriteTest {
             default -> throw new Failure("DRIVER_FAILED", "知らない手順です: " + step);
         }
         return r;
+    }
+
+    private static List<String> writable(Connection c) {
+        List<String> found = new ArrayList<>();
+        try {
+            String user = c.getMetaData().getUserName();
+            user = user == null ? "" : user.replaceFirst("@.*", "");
+            try (ResultSet p = c.getMetaData().getTablePrivileges(null, null, "%")) {
+                while (p.next()) {
+                    String table = p.getString("TABLE_NAME"), grantee = p.getString("GRANTEE"), privilege = p.getString("PRIVILEGE");
+                    if (grantee == null || privilege == null || !(grantee.equalsIgnoreCase(user) || grantee.equalsIgnoreCase("PUBLIC"))) continue;
+                    if (!Set.of("INSERT", "UPDATE", "DELETE", "ALTER").contains(privilege.toUpperCase(Locale.ROOT))) continue;
+                    if (!found.contains(table) && found.size() < 5) found.add(table);
+                }
+            }
+            return found;
+        } catch (SQLException | RuntimeException | AbstractMethodError e) {
+            return null;
+        }
     }
 
     private static void update(Connection c, String sql) throws SQLException {

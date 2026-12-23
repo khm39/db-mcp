@@ -1,0 +1,237 @@
+package dbmcp.cli;
+
+import dbmcp.cli.Terminal.Stop;
+import dbmcp.core.DbmcpException;
+import dbmcp.core.config.Approvals;
+import dbmcp.core.config.ConfigStore;
+import dbmcp.core.config.ConfigStore.Entry;
+import dbmcp.core.config.ConnectionConfig;
+import dbmcp.core.config.ConnectionConfig.Account;
+import dbmcp.core.config.ConnectionConfig.SecretKind;
+import dbmcp.core.config.ConnectionConfig.Use;
+import dbmcp.core.config.DriverConfig;
+import dbmcp.core.config.Environment;
+import dbmcp.core.config.Home;
+import dbmcp.core.config.Limits;
+import dbmcp.core.config.Permission;
+import dbmcp.core.config.SecureFiles;
+import dbmcp.core.secret.Key;
+import dbmcp.core.secret.Vault;
+import dbmcp.core.sql.SqlKind;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+
+/** dbmcp connection … */
+final class Connections {
+    private final ConfigStore store;
+    private final Home home;
+    private final Terminal t;
+    private final Path workerJar;
+
+    Connections(ConfigStore store, Path workerJar, Terminal t) {
+        this.store = store;
+        this.home = store.home();
+        this.workerJar = workerJar;
+        this.t = t;
+    }
+
+    void add() throws IOException, DbmcpException {
+        t.print("接続先を追加します。途中でやめるときは Ctrl+C を押してください。");
+        String name = t.ask("名前（AIにはこの名前だけが見えます。例: dev-orders）", null, x -> !ConnectionConfig.NAME.matcher(x).matches()
+                ? "使えるのは英数字と - と _ です（63文字まで）" : Files.exists(home.connectionConfig(x)) ? "この名前は登録済みです" : null);
+        Environment environment = Environment.values()[t.choose("環境", Arrays.stream(Environment.values()).map(e -> e.label).toList(), -1)];
+        DriverConfig driver = chooseDriver();
+        Catalog known = Catalog.ALL.stream().filter(c -> c.driverClass().equals(driver.driverClass())).findFirst().orElse(null);
+        String url = t.ask("接続URL（例: " + (known == null ? "jdbc:…" : known.urlExample()) + "）", null, x -> {
+            if (!x.startsWith("jdbc:")) return "jdbc: で始めてください";
+            List<String> p = ConnectionConfig.urlProblems(x);
+            return p.isEmpty() ? null : p.getFirst().replaceFirst("。.*", "") + "。この後で別に尋ねるので、URLからは外してください";
+        });
+        boolean generic = driver.profile().equals("generic");
+        if (environment != Environment.DEVELOPMENT || !generic)
+            t.print("読み取り用のアカウントを登録します。SELECTだけを許したアカウントなら、確認なしで読めます。");
+        char[][] passwords = new char[2][];
+        Account read = account("読み取り用", passwords, 0);
+        Account write = null;
+        if (generic && environment != Environment.PRODUCTION
+                && t.confirm("書き込めないことを試すために、表を作れるアカウントも登録しますか（doctor --write-test で使います）", false))
+            write = account("書き込み用", passwords, 1);
+
+        ConnectionConfig c = new ConnectionConfig(name, environment, driver.name(), url, read, write, permissions(environment), Limits.DEFAULT, Map.of(), Map.of());
+        SecureFiles.write(home.connectionConfig(name), c.toToml());
+        try {
+            Entry e = store.connection(name);
+            save(e, passwords);
+            t.print("");
+            t.print("登録しました: " + home.display(home.connectionConfig(name)));
+            Doctor doctor = new Doctor(store, workerJar, t::print);
+            Doctor.Account result = doctor.check(name);
+            if (result == Doctor.Account.UNVERIFIED && write != null && doctor.writeTest(name, t)) result = Doctor.Account.READ_ONLY;
+            if (result == Doctor.Account.UNVERIFIED) offerUnverified(name);
+            t.print("");
+            t.print(result == Doctor.Account.FAILED ? "登録は残してあります。直した後に dbmcp doctor " + name + " で確かめてください"
+                    : "使えるようになりました。Claude Codeの再起動は要りません");
+        } finally {
+            for (char[] p : passwords) if (p != null) Arrays.fill(p, '\0');
+        }
+    }
+
+    private DriverConfig chooseDriver() throws IOException {
+        List<String> names = new ArrayList<>(), labels = new ArrayList<>();
+        store.drivers().values().stream().filter(d -> d.installed(home)).forEach(d -> {
+            names.add(d.name());
+            labels.add(d.name() + "（登録済み）");
+        });
+        for (Catalog c : Catalog.ALL)
+            if (!names.contains(c.name())) {
+                names.add(c.name());
+                labels.add(c.label() + "（ダウンロードする）");
+            }
+        t.print("手元のjarを使うときは、先に dbmcp driver add <jar> で登録してください。");
+        String name = names.get(t.choose("ドライバ", labels, -1));
+        DriverConfig d = store.drivers().get(name);
+        if (d == null || !d.installed(home)) {
+            new Drivers(store, t).install(name);
+            d = store.drivers().get(name);
+        }
+        return d;
+    }
+
+    private Account account(String label, char[][] passwords, int i) {
+        String user = t.ask(label + "のユーザー名（なければそのままEnter）", "", x -> null);
+        int kind = t.choose(label + "のパスワード", List.of("ここで入力し、暗号化して保管する", "ほかのコマンドから取り出す（1Passwordなど）", "パスワードなし"), 0);
+        if (kind == 1) {
+            List<String> command = new ArrayList<>();
+            t.print("コマンドと引数を1つずつ入力してください。空のまま Enter を押すと終わりです。");
+            while (true) {
+                String part = t.ask(command.isEmpty() ? "コマンド" : "引数" + command.size(), command.isEmpty() ? null : "", x -> null);
+                if (part.isEmpty()) break;
+                command.add(part);
+            }
+            return new Account(user, SecretKind.COMMAND, List.copyOf(command), false);
+        }
+        if (kind == 2) return new Account(user, SecretKind.NONE, List.of(), false);
+        passwords[i] = t.password(label + "のパスワード（画面には出ません）: ");
+        return new Account(user, SecretKind.VAULT, List.of(), false);
+    }
+
+    private Map<SqlKind, Permission> permissions(Environment environment) {
+        Map<SqlKind, Permission> readOnly = new EnumMap<>(Map.of(SqlKind.READ, Permission.ALLOW, SqlKind.CHANGE, Permission.DENY,
+                SqlKind.RISKY_CHANGE, Permission.DENY, SqlKind.SCHEMA, Permission.DENY));
+        // 今の版は書き込めないが、書き込みに対応した版で効き始める設定なので、本番では選ばせない。
+        if (environment == Environment.PRODUCTION) return readOnly;
+        int n = t.choose("権限のひな型（後からファイルで変えられます）", List.of("読み取りだけ",
+                "開発用。データの変更は確認なし、危険な変更と表定義の変更は毎回確認（書き込みに対応した版で効きます）"), 0);
+        if (n == 1) readOnly.putAll(Map.of(SqlKind.CHANGE, Permission.ALLOW, SqlKind.RISKY_CHANGE, Permission.ASK, SqlKind.SCHEMA, Permission.ASK));
+        return readOnly;
+    }
+
+    private void offerUnverified(String name) throws IOException, DbmcpException {
+        if (!t.confirm("書き込めるかもしれないアカウントのまま、確認なしで読めるようにしますか", false)) return;
+        ConnectionConfig c = store.connection(name).config();
+        Account r = new Account(c.read().user(), c.read().secret(), c.read().command(), true);
+        SecureFiles.write(home.connectionConfig(name), new ConnectionConfig(c.name(), c.environment(), c.driver(), c.url(), r, c.write(),
+                c.permissions(), c.limits(), c.ownLimits(), c.properties()).toToml());
+        new Approvals(home).approve(key(), store.connection(name));
+        t.print("allow_unverified = true にしました");
+    }
+
+    private Key key() throws IOException, DbmcpException { return Key.loadOrCreate(store.settings().keyFile()); }
+
+    private void save(Entry e, char[][] passwords) throws IOException, DbmcpException {
+        Key key = key();
+        Vault vault = new Vault(home);
+        if (passwords[0] != null) vault.put(key, e.config(), Use.READ, passwords[0]);
+        if (passwords[1] != null) vault.put(key, e.config(), Use.WRITE, passwords[1]);
+        new Approvals(home).approve(key, e);
+    }
+
+    static void list(ConfigStore store, java.util.function.Consumer<String> out) {
+        var all = store.connections().values();
+        if (all.isEmpty()) out.accept("接続先はありません。dbmcp connection add で追加できます");
+        Approvals approvals = new Approvals(store.home());
+        for (Entry e : all) {
+            if (!e.usable()) {
+                out.accept(e.name() + "  使えません");
+                e.problems().forEach(p -> out.accept("    " + p));
+                continue;
+            }
+            List<String> p = new ArrayList<>();
+            e.config().permissions().forEach((k, v) -> p.add(k.label + "=" + v.key()));
+            String state = "";
+            try {
+                store.connection(e.name());
+                approvals.check(Key.load(store.settings().keyFile()), e);
+            } catch (DbmcpException x) {
+                state = "  使えません: " + x.getMessage() + (x.command == null ? "" : " → " + x.command);
+            }
+            out.accept(e.name() + "  " + e.config().environment().label + "  " + e.config().driver() + "  " + String.join(" ", p) + state);
+        }
+    }
+
+    void remove(String name) throws IOException {
+        if (!ConnectionConfig.NAME.matcher(name).matches() || !Files.exists(home.connectionConfig(name))) throw new Stop("接続先がありません: " + name);
+        if (!t.confirm("接続先 " + name + " の設定と、保管したパスワードを消します。よいですか", false)) throw new Stop("やめました。何も消していません");
+        Files.delete(home.connectionConfig(name));
+        new Vault(home).remove(name);
+        new Approvals(home).remove(name);
+        t.print("消しました: " + name);
+    }
+
+    void password(String name) throws IOException, DbmcpException {
+        Entry e = store.connection(name);
+        boolean any = false;
+        for (Use use : Use.values()) {
+            if (e.config().account(use) == null || e.config().account(use).secret() != SecretKind.VAULT) continue;
+            any = true;
+            enter(e, use);
+        }
+        if (!any) throw new Stop("この接続先は、パスワードを保管しない設定です");
+        new Doctor(store, workerJar, t::print).check(name);
+    }
+
+    private void enter(Entry e, Use use) throws IOException, DbmcpException {
+        // 送り先を見てから入力できるようにする。
+        t.print("送り先: " + e.config().url());
+        char[] p = t.password((use == Use.READ ? "読み取り用" : "書き込み用") + "（" + e.config().account(use).user() + "）のパスワード（画面には出ません）: ");
+        try {
+            new Vault(home).put(key(), e.config(), use, p);
+        } finally {
+            Arrays.fill(p, '\0');
+        }
+        t.print("保管しました");
+    }
+
+    void approve(String name) throws IOException, DbmcpException {
+        Entry e = store.connection(name);
+        Key key = key();
+        Approvals approvals = new Approvals(home);
+        List<String> changes = approvals.differences(key, e);
+        if (changes.isEmpty()) {
+            t.print("設定は承認済みの内容と同じです");
+        } else {
+            t.print("承認した内容からの違い:");
+            changes.forEach(x -> t.print("  " + x));
+            if (!t.confirm("この設定を承認しますか", false)) throw new Stop("やめました。接続先 " + name + " は止まったままです");
+            // 画面を見ている間に書き換えられたものを、承認しない。
+            if (!Approvals.fingerprint(store.connection(name)).equals(Approvals.fingerprint(e))) throw new Stop("確認の間に設定が変わりました。もう一度実行してください");
+            approvals.approve(key, e);
+            t.print("承認しました");
+        }
+        for (Use use : Use.values()) {
+            if (e.config().account(use) == null || e.config().account(use).secret() != SecretKind.VAULT) continue;
+            try {
+                new Vault(home).get(key, e.config(), use);
+            } catch (DbmcpException x) {
+                t.print(x.getMessage() + "。入れ直してください");
+                enter(e, use);
+            }
+        }
+    }
+}

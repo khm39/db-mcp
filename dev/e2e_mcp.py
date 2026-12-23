@@ -1,0 +1,164 @@
+"""MCPのクライアントのふりをして、サーバーの全部のツール、承認フォーム、セッション中の許可を試す。
+使い方: python3 dev/e2e_mcp.py <e2e_cli.py と同じ作業フォルダ>"""
+import json, os, pathlib, queue, subprocess, sys, threading, time
+
+work = pathlib.Path(sys.argv[1]).resolve()
+home = work / 'home'
+env = {'PATH': os.environ['PATH'], 'HOME': str(home), 'LANG': 'C', 'JAVA_TOOL_OPTIONS': '-Duser.home=' + str(home)}
+p = subprocess.Popen([str(home / '.dbmcp/bin/dbmcp'), 'serve'], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / 'serve.err', 'w'))
+replies, forms, decision, lock = {}, [], [None], threading.Lock()
+ready = threading.Condition()
+
+
+def send(m):
+    with lock:
+        p.stdin.write((json.dumps(m, ensure_ascii=False) + '\n').encode())
+        p.stdin.flush()
+
+
+def reader():
+    for line in p.stdout:
+        m = json.loads(line)
+        if m.get('method') == 'elicitation/create':
+            forms.append(m['params'])
+            d = decision[0]
+            send({'jsonrpc': '2.0', 'id': m['id'], 'result': {'action': 'accept', 'content': {'decision': d}} if d else {'action': 'cancel'}})
+        elif 'id' in m:
+            with ready:
+                replies[m['id']] = m
+                ready.notify_all()
+
+
+threading.Thread(target=reader, daemon=True).start()
+ids = [0]
+
+
+def start(method, params):
+    ids[0] += 1
+    send({'jsonrpc': '2.0', 'id': ids[0], 'method': method, 'params': params})
+    return ids[0]
+
+
+def wait(i, timeout=30):
+    with ready:
+        assert ready.wait_for(lambda: i in replies, timeout), '答えがない: %d' % i
+    r = replies[i]
+    assert 'result' in r, r
+    return r['result']
+
+
+def tool(name, args, use=None, session=None):
+    params = {'name': name, 'arguments': args}
+    if use:
+        params['_meta'] = {'claudecode/toolUseId': use}
+        if session:
+            assert wait(start('tools/call', {'name': 'sync_session', 'arguments': {'event': 'call', 'claudeSessionId': session, 'toolUseId': use}}))['content'][0]['text'] == '{}'
+    return start('tools/call', params)
+
+
+def ok(name, args, **kw):
+    r = wait(tool(name, args, **kw))
+    assert not r.get('isError'), r
+    return json.loads(r['content'][0]['text'])
+
+
+def bad(name, args, code, **kw):
+    r = wait(tool(name, args, **kw))
+    assert r.get('isError') and r['content'][0]['text'].startswith(code), r
+    return r['content'][0]['text']
+
+
+began = time.time()
+init = wait(start('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {'elicitation': {}}, 'clientInfo': {'name': 'e2e', 'version': '1'}}))
+print('起動 %.1f秒' % (time.time() - began), init['serverInfo'], init['protocolVersion'])
+send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+tools = wait(start('tools/list', {}))['tools']
+assert len(tools) == 13
+for t in tools:
+    if t['name'] != 'sync_session':
+        assert t['annotations']['readOnlyHint'] is True and len(t['description']) > 60 and len('mcp__dbmcp__' + t['name']) <= 128, t
+print('ツールの一覧', len(json.dumps(tools, ensure_ascii=False)), '文字')
+
+c = ok('list_database_connections', {})['connections']
+assert [x['connectionId'] for x in c] == ['dev-h2', 'dev-my', 'dev-pg'] and all(x['usable'] for x in c), c
+assert 'jdbc:' not in json.dumps(c) and '"ro"' not in json.dumps(c)
+for name, schema in (('dev-pg', 'public'), ('dev-my', 'shop'), ('dev-h2', 'PUBLIC')):
+    v = ok('test_database_connection', {'connectionId': name})
+    assert v['connected'] and v['readAccount'] == 'verified', v
+    assert ok('list_database_schemas', {'connectionId': name})['schemas']
+    assert 'VIEW' in ok('list_schema_object_kinds', {'connectionId': name})['kinds']
+    objects = ok('list_schema_objects', {'connectionId': name, 'schemaName': schema})['objects']
+    table = 'T' if name == 'dev-h2' else 'orders'
+    assert any(o['name'] == table for o in objects), objects
+    d = ok('get_database_object_description', {'connectionId': name, 'objectName': table.lower(), 'schemaName': schema})
+    assert d['primaryKey'] and 'unavailable' not in d, d
+    assert ok('preview_table_data', {'connectionId': name, 'tableName': table, 'maxRowCount': 1})['rows']
+    assert ok('search_database_objects', {'connectionId': name, 'namePattern': 'id', 'kind': 'COLUMN'})['objects']
+    assert ok('execute_sql_query', {'connectionId': name, 'queryText': 'SELECT count(*) FROM ' + table + ' WHERE id > ?', 'queryParameters': [0]})['rows'][0][0] >= 1
+    bad('execute_sql_query', {'connectionId': name, 'queryText': 'DELETE FROM ' + table + ' WHERE id = 1'}, 'NOT_A_READ')
+    bad('execute_sql_query', {'connectionId': name, 'queryText': 'SELECT 1; DELETE FROM ' + table}, 'MULTIPLE_STATEMENTS')
+r = ok('execute_sql_query', {'connectionId': 'dev-my', 'queryText': 'SELECT id FROM orders ORDER BY id', 'maxRowCount': 10})
+assert r['truncatedBy'] == 'maxRowCount' and ok('fetch_query_result', {'resultSetId': r['resultSetId'], 'offset': r['nextOffset']})['rows'][0] == [11]
+print(bad('execute_sql_query', {'connectionId': 'dev-pg', 'queryText': 'SELECT nope FROM orders'}, 'SQL_ERROR'))
+print(bad('execute_sql_query', {'connectionId': 'dev-pg', 'sql': 'SELECT 1'}, 'INVALID_ARGUMENT'))
+bad('fetch_query_result', {'resultSetId': 'r-999', 'offset': 0}, 'RESULT_EXPIRED')
+
+slow = tool('execute_sql_query', {'connectionId': 'dev-pg', 'queryText': 'SELECT pg_sleep(20)'})
+time.sleep(1)
+q = [x for x in ok('list_recent_sql_queries', {'connectionId': 'dev-pg'})['queries'] if x['status'] == 'running']
+assert ok('cancel_sql_query', {'sessionId': q[0]['sessionId']})['stopped']
+assert wait(slow)['content'][0]['text'].startswith('CANCELLED')
+assert not forms
+print('12個のツール: 成功')
+
+bad('sync_session', {'event': 'call', 'claudeSessionId': 'S1', 'toolUseId': 'x'}, 'NOT_PERMITTED', use='toolu_ai')
+f = home / '.dbmcp/config/connections/dev-pg.toml'
+saved = f.read_text()
+f.write_text(saved.replace('read = "allow"', 'read = "ask"'))
+bad('execute_sql_query', {'connectionId': 'dev-pg', 'queryText': 'SELECT 1'}, 'CONFIG_CHANGED')
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from ttytool import Tty  # noqa: E402
+cli_env = {**env, 'TERM': 'xterm', 'LANG': 'C.UTF-8'}
+
+
+def approve():
+    t = Tty([str(home / '.dbmcp/bin/dbmcp'), 'connection', 'approve', 'dev-pg'], cli_env)
+    t.answer('承認しますか.*: ', 'y')
+    assert t.finish() == 0
+
+
+approve()
+sql = {'connectionId': 'dev-pg', 'queryText': 'SELECT 1'}
+decision[0] = 'once'
+ok('execute_sql_query', sql)
+assert len(forms) == 1 and len(forms[0]['requestedSchema']['properties']['decision']['oneOf']) == 2
+print(forms[0]['message'])
+decision[0] = 'session'
+ok('execute_sql_query', sql, use='t1', session='S1')
+assert len(forms) == 2 and len(forms[1]['requestedSchema']['properties']['decision']['oneOf']) == 3
+ok('execute_sql_query', sql, use='t2', session='S1')
+assert len(forms) == 2, 'セッション中は尋ねない'
+decision[0] = 'deny'
+bad('execute_sql_query', sql, 'APPROVAL_DECLINED', use='t3')
+assert len(forms) == 3, '知らせがなければ、許可を使わない'
+bad('execute_sql_query', sql, 'APPROVAL_DECLINED', use='t4', session='S2')
+wait(start('tools/call', {'name': 'sync_session', 'arguments': {'event': 'end', 'claudeSessionId': 'S1'}}))
+bad('execute_sql_query', sql, 'APPROVAL_DECLINED', use='t5', session='S1')
+decision[0] = None
+bad('execute_sql_query', sql, 'APPROVAL_DECLINED')
+assert len(forms) == 6
+f.write_text(saved)
+approve()
+ok('execute_sql_query', sql)
+print('承認フォームとセッション中の許可: 成功')
+
+children = subprocess.run(['pgrep', '-f', 'dbmcp.worker.WorkerMain'], capture_output=True, text=True).stdout.split()
+assert children
+p.stdin.close()
+assert p.wait(5) == 0
+time.sleep(1)
+left = [x for x in children if pathlib.Path('/proc/' + x).exists()]
+assert not left, 'ドライバ用プロセスが残った: %s' % left
+log = subprocess.run([str(home / '.dbmcp/bin/dbmcp'), 'log', '--connection', 'dev-pg', '--count', '6'], env=cli_env, capture_output=True, text=True).stdout
+print(log)
+print('すべて成功')

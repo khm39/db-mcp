@@ -12,6 +12,19 @@
     <finalName>dbmcp</finalName>
     <plugins>
       <plugin>
+        <!-- ドライバ用プロセスのjarを、そのまま中に入れる -->
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.9.0</version>
+        <executions><execution><phase>generate-resources</phase><goals><goal>copy</goal></goals>
+          <configuration>
+            <artifactItems><artifactItem><groupId>dbmcp</groupId><artifactId>dbmcp-worker</artifactId><version>${project.version}</version><destFileName>dbmcp-worker.jar</destFileName></artifactItem></artifactItems>
+            <outputDirectory>${project.build.outputDirectory}</outputDirectory>
+            <overWriteSnapshots>true</overWriteSnapshots>
+            <overWriteReleases>true</overWriteReleases>
+          </configuration>
+        </execution></executions>
+      </plugin>
+      <plugin>
         <artifactId>maven-shade-plugin</artifactId>
         <executions><execution><phase>package</phase><goals><goal>shade</goal></goals>
           <configuration>
