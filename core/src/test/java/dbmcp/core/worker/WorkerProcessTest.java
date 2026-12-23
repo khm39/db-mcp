@@ -72,7 +72,7 @@ class WorkerProcessTest {
             assertEquals(List.of("注意してください"), warned.get("warnings"));
             Map<String, Object> cut = new HashMap<>(query("SELECT repeat('あ', 50)"));
             cut.put("maxValueChars", 10);
-            assertEquals("[[ああああああああああ…（全50文字）]]", rows(w.call(cut, T, null)).toString());
+            assertEquals("[[{type=cut, text=ああああああああああ, chars=50}]]", rows(w.call(cut, T, null)).toString());
         }
     }
 

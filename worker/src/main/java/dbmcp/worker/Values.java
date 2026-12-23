@@ -124,8 +124,13 @@ final class Values {
         return m;
     }
 
-    private static String cutNote(String s, int max, long full) {
-        return cut(s, max) + "…（全" + full + "文字）";
+    /** 途中までの文字列。全体の長さも添える。 */
+    private static Map<String, Object> cutNote(String s, int max, long full) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", "cut");
+        m.put("text", cut(s, max));
+        m.put("chars", full);
+        return m;
     }
 
     /** 絵文字などの途中で切らない。 */
@@ -136,6 +141,7 @@ final class Values {
 
     private static long size(Object value) {
         // JSONでのバイト数の上限の見積もり。制御文字は \\u0000 の形で6バイトになる。
+        if (value instanceof Map<?, ?> m && m.get("text") instanceof String text) return 48 + size(text);
         if (value instanceof String s) {
             long n = 3;
             for (int i = 0; i < s.length(); i++) {

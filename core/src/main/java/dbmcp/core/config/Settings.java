@@ -1,0 +1,31 @@
+package dbmcp.core.config;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/** config/settings.toml。なければ初期値を使う。 */
+public record Settings(Limits limits, int logKeepDays, String mavenRepository, Path keyFile, List<String> problems) {
+    public static final String MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2/";
+
+    public static Settings load(Home home) {
+        List<String> problems = new ArrayList<>();
+        Path key = home.secrets().resolve("key");
+        if (!Files.exists(home.settings())) return new Settings(Limits.DEFAULT, 90, MAVEN_CENTRAL, key, problems);
+        Toml t = Toml.read(home.settings(), problems);
+        t.allow("key_file", "limits", "log", "maven");
+        Toml log = t.table("log");
+        log.allow("keep_days");
+        Toml maven = t.table("maven");
+        maven.allow("repository");
+        String repository = maven.text("repository", MAVEN_CENTRAL);
+        if (!repository.startsWith("https://")) problems.add("maven.repository には https:// で始まるURLを書いてください");
+        String keyFile = t.text("key_file", null);
+        if (keyFile != null) {
+            key = Path.of(keyFile.startsWith("~/") ? System.getProperty("user.home") + keyFile.substring(1) : keyFile);
+            if (!key.isAbsolute()) problems.add("key_file には、/ か ~/ で始まる場所を書いてください");
+        }
+        return new Settings(Limits.read(t.table("limits"), Limits.DEFAULT), log.integer("keep_days", 90, 1, 3650), repository, key, List.copyOf(problems));
+    }
+}
