@@ -1,0 +1,95 @@
+package dbmcp.worker;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.SQLWarning;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** DBの製品ごとの違い。知らない製品は generic で扱う。 */
+abstract class Profile {
+    static Profile of(String name) throws Failure {
+        return switch (String.valueOf(name)) {
+            case "postgresql" -> new PostgresProfile();
+            case "mysql" -> new MysqlProfile();
+            case "generic" -> new GenericProfile();
+            default -> throw new Failure("DRIVER_FAILED", "知らないprofileです: " + name);
+        };
+    }
+
+    /** 接続設定の初期値。接続先の [properties] で上書きできる。 */
+    Map<String, String> defaults() { return Map.of(); }
+
+    /** 準備だけの検査で足す接続設定。 */
+    Map<String, String> prepareProperties() { return Map.of(); }
+
+    /** 読み取り専用のトランザクションを始める。確かめられる製品で読み取り専用になっていなければ失敗する。 */
+    abstract void beginReadOnly(Connection c) throws SQLException, Failure;
+
+    /** 読み取り専用になったことを、SELECT文で確かめられるか。 */
+    abstract boolean verifiesReadOnly();
+
+    /** 大きな結果を一度にメモリへ載せないための設定。 */
+    void stream(PreparedStatement s) throws SQLException { s.setFetchSize(50); }
+
+    /** 実行した文についてのDBからの警告。 */
+    List<String> warnings(Connection c, Statement s) throws SQLException {
+        List<String> r = new ArrayList<>();
+        for (SQLWarning w = s.getWarnings(); w != null && r.size() < 10; w = w.getNextWarning()) r.add(String.valueOf(w.getMessage()));
+        return r;
+    }
+
+    /** 読み取り用アカウントで書き込めないかを調べる。verified と findings を返す。 */
+    abstract Map<String, Object> checkAccount(Connection c) throws SQLException;
+
+    boolean isSystemSchema(String catalog, String schema) {
+        return "information_schema".equalsIgnoreCase(schema) || "information_schema".equalsIgnoreCase(catalog);
+    }
+
+    /** 表の説明を取るときに使うスキーマの分け方。MySQLはデータベース名だけを使う。 */
+    boolean usesCatalogOnly() { return false; }
+
+    static Map<String, Object> account(Boolean verified, List<String> findings) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("accountReadOnly", verified);
+        m.put("findings", findings);
+        return m;
+    }
+
+    static Failure notReadOnly() {
+        return new Failure("SQL_ERROR", "読み取り専用のトランザクションになったことを確かめられないので、実行していません");
+    }
+
+    static String one(Connection c, String sql) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery(sql)) {
+            return r.next() ? r.getString(1) : null;
+        }
+    }
+}
+
+final class GenericProfile extends Profile {
+    @Override void beginReadOnly(Connection c) throws SQLException {
+        // 対応していないドライバもあるので、できる範囲で頼む。書き込みを防ぐ中心はDBの権限。
+        try {
+            c.setReadOnly(true);
+        } catch (SQLException | AbstractMethodError ignored) {
+            // 頼めないだけなので続ける。
+        }
+        try {
+            c.setAutoCommit(false);
+        } catch (SQLException | AbstractMethodError ignored) {
+            // トランザクションのないDB。
+        }
+    }
+
+    @Override boolean verifiesReadOnly() { return false; }
+
+    @Override Map<String, Object> checkAccount(Connection c) {
+        return account(null, List.of("この製品では、権限の一覧から確かめる方法がありません。dbmcp doctor <名前> --write-test で確かめてください"));
+    }
+}

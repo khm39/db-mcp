@@ -1,0 +1,10 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>dbmcp</groupId><artifactId>dbmcp-parent</artifactId><version>0.1.0</version></parent>
+  <artifactId>dbmcp-mcp</artifactId>
+  <dependencies>
+    <dependency><groupId>dbmcp</groupId><artifactId>dbmcp-core</artifactId></dependency>
+    <dependency><groupId>io.modelcontextprotocol.sdk</groupId><artifactId>mcp</artifactId><version>${mcp.version}</version></dependency>
+  </dependencies>
+
+</project>
