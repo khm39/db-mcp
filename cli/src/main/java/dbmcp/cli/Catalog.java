@@ -8,6 +8,7 @@ record Catalog(String name, String label, String group, String artifact, String 
 
     /** 一緒に要るjarのうち、中身を決めてあるもの。 */
     static final java.util.Map<String, String> COMPANIONS = java.util.Map.of(
+            "org.checkerframework:checker-qual:3.55.1", "857658c8bdcbff794949a8d9922f88d63ee3751c203c7cd7d21ea97f9e745288",
             "com.google.protobuf:protobuf-java:4.36.1", "26434a93561a1a44bf7157b2630fa73a5b4d8df20e94df167bc03fcd14abd7e4");
 
     static final List<Catalog> ALL = List.of(

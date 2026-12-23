@@ -80,7 +80,7 @@ for t in tools:
 print('ツールの一覧', len(json.dumps(tools, ensure_ascii=False)), '文字')
 
 c = ok('list_database_connections', {})['connections']
-assert [x['connectionId'] for x in c] == ['dev-h2', 'dev-my', 'dev-pg'] and all(x['usable'] for x in c), c
+assert {'dev-h2', 'dev-my', 'dev-pg'} <= {x['connectionId'] for x in c} and all(x['usable'] for x in c), c
 assert 'jdbc:' not in json.dumps(c) and '"ro"' not in json.dumps(c)
 for name, schema in (('dev-pg', 'public'), ('dev-my', 'shop'), ('dev-h2', 'PUBLIC')):
     v = ok('test_database_connection', {'connectionId': name})

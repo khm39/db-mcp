@@ -20,7 +20,7 @@ public record Settings(Limits limits, int logKeepDays, String mavenRepository, P
         Toml maven = t.table("maven");
         maven.allow("repository");
         String repository = maven.text("repository", MAVEN_CENTRAL);
-        if (!repository.startsWith("https://")) problems.add("maven.repository には https:// で始まるURLを書いてください");
+        if (!repository.startsWith("https://") && !repository.startsWith("file:///")) problems.add("maven.repository には https:// か file:/// で始まるURLを書いてください");
         String keyFile = t.text("key_file", null);
         if (keyFile != null) {
             key = Path.of(keyFile.startsWith("~/") ? System.getProperty("user.home") + keyFile.substring(1) : keyFile);

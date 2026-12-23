@@ -15,6 +15,8 @@ import org.eclipse.aether.RepositorySystemSession.CloseableSession;
 import org.eclipse.aether.artifact.Artifact;
 import org.eclipse.aether.artifact.DefaultArtifact;
 import org.eclipse.aether.collection.CollectRequest;
+import org.eclipse.aether.collection.DependencyCollectionContext;
+import org.eclipse.aether.collection.DependencySelector;
 import org.eclipse.aether.graph.Dependency;
 import org.eclipse.aether.graph.DependencyNode;
 import org.eclipse.aether.repository.Proxy;
@@ -24,6 +26,8 @@ import org.eclipse.aether.resolution.ArtifactDescriptorRequest;
 import org.eclipse.aether.resolution.ArtifactRequest;
 import org.eclipse.aether.supplier.RepositorySystemSupplier;
 import org.eclipse.aether.supplier.SessionBuilderSupplier;
+import org.eclipse.aether.util.repository.SimpleArtifactDescriptorPolicy;
+import org.eclipse.aether.util.repository.SimpleResolutionErrorPolicy;
 import org.eclipse.aether.util.graph.visitor.PreorderNodeListGenerator;
 
 /** Mavenのリポジトリからjarを取る。チェックサムが合わないもの、ないものは使わない。 */
@@ -31,7 +35,7 @@ final class MavenDownload implements AutoCloseable {
     private static final int TRIES = 3;
 
     private final RepositorySystem system = new RepositorySystemSupplier().get();
-    private final CloseableSession session;
+    private final Path cache;
     private final RemoteRepository repository;
     private final String repositoryUrl;
     private final Proxy proxy = proxy();
@@ -40,30 +44,47 @@ final class MavenDownload implements AutoCloseable {
 
     MavenDownload(String repositoryUrl, Path cache) {
         this.repositoryUrl = repositoryUrl.endsWith("/") ? repositoryUrl : repositoryUrl + "/";
-        this.session = new SessionBuilderSupplier(system).get()
-                .withLocalRepositoryBaseDirectories(cache)
-                .setSystemProperties(System.getProperties())
-                .setChecksumPolicy(RepositoryPolicy.CHECKSUM_POLICY_FAIL)
-                // jarの説明書きが指す、別の入手元へは行かない。
-                .setIgnoreArtifactDescriptorRepositories(true)
-                .setConfigProperty("aether.connector.connectTimeout", 20_000)
-                .setConfigProperty("aether.connector.requestTimeout", 60_000)
-                .setUpdatePolicy(RepositoryPolicy.UPDATE_POLICY_ALWAYS)
-                .build();
+        this.cache = cache;
         RemoteRepository.Builder b = new RemoteRepository.Builder("central", "default", this.repositoryUrl)
                 .setPolicy(new RepositoryPolicy(true, RepositoryPolicy.UPDATE_POLICY_ALWAYS, RepositoryPolicy.CHECKSUM_POLICY_FAIL));
         if (proxy != null) b.setProxy(proxy);
         this.repository = b.build();
     }
 
+    /** 1つのセッションは、取れなかったことを覚えてしまう。やり直しが効くように、試すたびに作る。 */
+    private CloseableSession session() {
+        return new SessionBuilderSupplier(system).get()
+                .withLocalRepositoryBaseDirectories(cache)
+                .setSystemProperties(System.getProperties())
+                .setChecksumPolicy(RepositoryPolicy.CHECKSUM_POLICY_FAIL)
+                // jarの説明書きが指す、別の入手元へは行かない。
+                .setIgnoreArtifactDescriptorRepositories(true)
+                // 説明ファイル（POM）が取れないときに、一緒に要るjarを黙って抜かさない。
+                .setArtifactDescriptorPolicy(new SimpleArtifactDescriptorPolicy(false, false))
+                .setDependencySelector(NEEDED)
+                .setResolutionErrorPolicy(new SimpleResolutionErrorPolicy(false, false))
+                .setConfigProperty("aether.connector.connectTimeout", 20_000)
+                .setConfigProperty("aether.connector.requestTimeout", 60_000)
+                .setUpdatePolicy(RepositoryPolicy.UPDATE_POLICY_ALWAYS)
+                .build();
+    }
+
+    /** 動かすのに要るjarだけをたどる。任意の部品（クラウドの認証など）と試験用は、その先も調べない。 */
+    private static final DependencySelector NEEDED = new DependencySelector() {
+        @Override public boolean selectDependency(Dependency d) {
+            return !d.isOptional() && !d.getScope().equals("test") && !d.getScope().equals("provided") && !d.getScope().equals("system");
+        }
+        @Override public DependencySelector deriveChildSelector(DependencyCollectionContext context) { return this; }
+    };
+
     private interface Try<T> { T run() throws Exception; }
 
-    /** Maven Centralは、あるはずのファイルに404を返すことがまれにある。間を空けて3回まで試す。 */
+    /** 入手元がアクセスの回数を制限すると、あるはずのファイルに404や429が返る。間を空けて、少しだけやり直す。 */
     private static <T> T retry(String what, Try<T> work) throws IOException {
         Exception last = null;
         for (int i = 0; i < TRIES; i++) {
             try {
-                if (i > 0) Thread.sleep(1000L * i);
+                if (i > 0) Thread.sleep(2000L * i);
                 return work.run();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -72,30 +93,28 @@ final class MavenDownload implements AutoCloseable {
                 last = e;
             }
         }
-        throw new IOException(what + "に失敗しました: " + last.getMessage(), last);
+        throw new IOException(what + "に失敗しました: " + last.getMessage()
+                + "\n名前と版が正しければ、入手元がアクセスの回数を制限しているかもしれません。時間を空けて、もう一度試してください", last);
     }
 
     /** 本体のjarと、一緒に要るjar。先頭が本体。jarはまだ取らない。 */
     Found find(String group, String artifact, String version) throws IOException {
         Artifact root = new DefaultArtifact(group, artifact, "jar", version);
-        return retry("情報の取得", () -> {
+        return retry("情報の取得", () -> { try (CloseableSession session = session()) {
             Map<String, Object> p = system.readArtifactDescriptor(session, new ArtifactDescriptorRequest(root, List.of(repository), null)).getProperties();
             CollectRequest request = new CollectRequest(new Dependency(root, "runtime"), List.of(repository));
             PreorderNodeListGenerator nodes = new PreorderNodeListGenerator();
             system.collectDependencies(session, request).getRoot().accept(nodes);
             List<Artifact> list = new ArrayList<>();
-            for (DependencyNode n : nodes.getNodes()) {
-                String scope = n.getDependency() == null ? "" : n.getDependency().getScope();
-                boolean optional = n.getDependency() != null && n.getDependency().isOptional();
-                if (n.getArtifact().getExtension().equals("jar") && !optional && !scope.equals("test") && !scope.equals("provided")) list.add(n.getArtifact());
-            }
+            for (DependencyNode n : nodes.getNodes()) if (n.getArtifact().getExtension().equals("jar")) list.add(n.getArtifact());
             return new Found(list, (String) p.get("license.0.name"), (String) p.get("license.0.url"));
-        });
+        } });
     }
 
     Path download(Artifact a) throws IOException {
-        return retry(a.getArtifactId() + " のダウンロード", () ->
-                system.resolveArtifact(session, new ArtifactRequest(a, List.of(repository), null)).getArtifact().getPath());
+        return retry(a.getArtifactId() + " のダウンロード", () -> { try (CloseableSession session = session()) {
+            return system.resolveArtifact(session, new ArtifactRequest(a, List.of(repository), null)).getArtifact().getPath();
+        } });
     }
 
     /** jarの大きさ。分からなければ -1。 */
@@ -130,7 +149,6 @@ final class MavenDownload implements AutoCloseable {
     }
 
     @Override public void close() {
-        session.close();
         system.shutdown();
     }
 }

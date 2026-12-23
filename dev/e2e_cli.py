@@ -1,6 +1,7 @@
 """setup から接続先の追加までを、本物の端末と同じように打って試す。使い方: python3 dev/e2e_cli.py <作業フォルダ>"""
 import json, os, pathlib, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from local_repo import build  # noqa: E402
 from ttytool import Tty  # noqa: E402
 
 work = pathlib.Path(sys.argv[1]).resolve()
@@ -35,6 +36,9 @@ t = Tty([dbmcp, 'setup'], env)
 t.expect('変えるものはありません')
 assert t.finish() == 0
 assert subprocess.run([dbmcp, 'setup', '--check'], env=env, capture_output=True).returncode == 0
+
+build(work / 'repo')
+(home / '.dbmcp/config/settings.toml').write_text('[maven]\nrepository = "%s/"\n' % (work / 'repo').as_uri())
 
 step('PostgreSQLの追加（ダウンロードから）')
 t = Tty([dbmcp, 'connection', 'add'], env)

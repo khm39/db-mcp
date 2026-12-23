@@ -54,6 +54,7 @@ final class Drivers {
         Catalog c = Catalog.byArtifact(at[0], at[1]);
         boolean pinned = c != null && c.version().equals(at[2]);
         String repository = store.settings().mavenRepository();
+        removeOldDownloads();
         Path cache = Files.createTempDirectory(home.state(), "download");
         try (MavenDownload maven = new MavenDownload(repository, cache)) {
             t.print("入手元を調べています…");
@@ -75,6 +76,8 @@ final class Drivers {
             for (Artifact a : found.artifacts()) {
                 Path f = maven.download(a);
                 String wanted = files.isEmpty() ? c == null ? null : c.sha256() : Catalog.COMPANIONS.get(a.getGroupId() + ":" + a.getArtifactId() + ":" + a.getVersion());
+                if (pinned && wanted == null)
+                    throw new Stop(a.getArtifactId() + " は、dbmcpの一覧にないjarです。登録していません。dbmcpの不具合なので、知らせてください");
                 if (pinned && !sha256(f).equals(wanted))
                     throw new Stop(a.getArtifactId() + " のjarが、dbmcpに組み込んだSHA-256と違います。登録していません。入手元を確かめてください");
                 files.add(f);
@@ -161,6 +164,15 @@ final class Drivers {
     }
 
     /** 自分で作った作業用のフォルダだけに使う。 */
+    /** 途中で止められたダウンロードの残り。ほかの端末で進行中のものを消さないよう、1日たったものだけ。 */
+    private void removeOldDownloads() throws IOException {
+        java.time.Instant limit = java.time.Instant.now().minus(java.time.Duration.ofDays(1));
+        try (Stream<Path> s = Files.list(home.state())) {
+            for (Path p : s.filter(x -> x.getFileName().toString().startsWith("download")).toList())
+                if (Files.isDirectory(p) && Files.getLastModifiedTime(p).toInstant().isBefore(limit)) deleteTree(p);
+        }
+    }
+
     static void deleteTree(Path dir) throws IOException {
         try (Stream<Path> s = Files.walk(dir)) {
             for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
