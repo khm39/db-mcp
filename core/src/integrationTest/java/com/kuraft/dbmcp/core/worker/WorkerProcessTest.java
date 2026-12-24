@@ -163,6 +163,84 @@ class WorkerProcessTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(names = {"PG", "MY"})
+    void describesAcceptedValuesAndViews(TestDb db) throws Exception {
+        try (WorkerProcess w = db.start("ro")) {
+            Map<String, Object> parcels = w.call(meta("describe", "objectName", "parcels"), T);
+            assertNull(parcels.get("unavailable"), parcels.toString());
+            assertEquals(List.of("packed", "in transit", "customer's"), ((Map<?, ?>) parcels.get("allowedValues")).get("st"));
+            assertTrue(parcels.get("checkConstraints").toString().matches("(?s).*name=parcels_sz_ck, definition=.*'?S.*L.*"), parcels.toString());
+            assertFalse(parcels.containsKey("definition"), "a table has no SQL to show");
+            if (db == TestDb.PG) {
+                assertEquals(List.of("packed", "in transit", "customer's"), ((Map<?, ?>) parcels.get("allowedValues")).get("seen"), "the values of an array");
+                assertTrue(parcels.get("checkConstraints").toString().contains("column=id, definition=CHECK (VALUE > 0)"), parcels.toString());
+            }
+            Map<String, Object> view = w.call(meta("describe", "objectName", "paid_orders"), T);
+            assertTrue(view.get("definition").toString().contains("'paid'"), view.toString());
+            assertNull(view.get("unavailable"), view.toString());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"PG", "MY"})
+    void describesSeveralAtOnce(TestDb db) throws Exception {
+        try (WorkerProcess w = db.start("ro")) {
+            Map<String, Object> request = meta("describe");
+            request.put("objectNames", List.of("orders", (db == TestDb.PG ? "public" : "shop") + ".customers", "nothing", "nowhere.orders"));
+            List<?> all = (List<?>) w.call(request, T).get("descriptions");
+            assertEquals(List.of("orders", "customers", "nothing", "nowhere.orders"), all.stream().map(d -> (Object) ((Map<?, ?>) d).get("name")).toList());
+            assertNotNull(((Map<?, ?>) all.get(1)).get("columns"));
+            assertTrue(((Map<?, ?>) all.get(2)).get("error").toString().contains("Not found"), all.toString());
+            assertTrue(((Map<?, ?>) all.get(3)).get("error").toString().contains("Not found"), all.toString());
+            String schema = db == TestDb.PG ? "public" : "shop";
+            request.put("schemaName", schema);
+            request.put("objectNames", List.of(schema + ".customers", schema + ".dot.ted", "nowhere.orders"));
+            all = (List<?>) w.call(request, T).get("descriptions");
+            assertNotNull(((Map<?, ?>) all.get(0)).get("columns"), "the schema can be given twice: " + all);
+            assertEquals("dot.ted", ((Map<?, ?>) all.get(1)).get("name"), all.toString());
+            assertTrue(((Map<?, ?>) all.get(2)).get("error").toString().contains("Not found"), all.toString());
+            if (db == TestDb.MY) assertEquals(List.of("a\\b", "c\nd"), ((Map<?, ?>) w.call(meta("describe", "objectName", "dot.ted"), T).get("allowedValues")).get("e"));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"PG", "MY"})
+    void searchesComments(TestDb db) throws Exception {
+        try (WorkerProcess w = db.start("ro")) {
+            assertEquals(List.of("sz"), found(w, "how big"));
+            assertEquals(List.of("parcels"), found(w, "BOXES"), "ignores case");
+            assertEquals(List.of("parcels"), found(w, "parcel way"), "one word in the name, one in the comment");
+            assertEquals(List.of("parcels"), found(w, "*boxes*"));
+            assertEquals(List.of("parcels"), found(w, "parcel*"));
+            assertEquals(List.of("sz"), found(w, "bi*"), "a pattern can match one word of a comment");
+            assertEquals(List.of(), found(w, "ig*"), "but not a part of it");
+            List<Object> customer = found(w, "customer");
+            assertEquals("parcels", customer.getLast(), "matches in the name come first: " + customer);
+            assertTrue(customer.containsAll(List.of("customers", "customer_id")), customer.toString());
+        }
+    }
+
+    private static List<Object> found(WorkerProcess w, String text) throws Exception {
+        return ((List<?>) w.call(meta("search", "namePattern", text), T).get("objects")).stream().map(o -> (Object) ((Map<?, ?>) o).get("name")).toList();
+    }
+
+    @Test void h2DescribesAcceptedValuesAndViews(@TempDir Path dir) throws Exception {
+        String url = "jdbc:h2:" + dir.resolve("app").toUri().getPath();
+        TestDb.H2.run(url, "sa", "", "create domain natural_number as int check (value >= 0)", "create domain positive as natural_number check (value > 0)",
+                "create table parcels(id positive primary key, st enum('packed', 'in transit'), seen enum('a', 'b') array, sz char(1), constraint sz_ck check (sz in ('S', 'L')))",
+                "create view small as select id from parcels where sz = 'S'", "comment on table parcels is 'Boxes'", "create user reader password 'r'", "grant select on schema public to reader");
+        try (WorkerProcess w = TestDb.H2.start(url, "reader", "r")) {
+            Map<String, Object> parcels = w.call(meta("describe", "objectName", "parcels"), T);
+            assertNull(parcels.get("unavailable"), parcels.toString());
+            assertEquals("{ST=[packed, in transit], SEEN=[a, b]}", parcels.get("allowedValues").toString());
+            String checks = parcels.get("checkConstraints").toString();
+            assertTrue(checks.contains("name=SZ_CK, definition=") && checks.contains("column=ID, definition=VALUE > 0") && checks.contains("column=ID, definition=VALUE >= 0"), checks);
+            assertTrue(w.call(meta("describe", "objectName", "small"), T).get("definition").toString().contains("'S'"));
+            assertEquals(List.of("PARCELS"), found(w, "boxes"));
+        }
+    }
+
     @Test void checksPostgresAccounts() throws Exception {
         for (var x : Map.of("ro", true, "rw", false, "sneaky", false, "colw", false, "allw", false).entrySet()) {
             try (WorkerProcess w = TestDb.PG.start(x.getKey())) {
@@ -269,7 +347,10 @@ class WorkerProcessTest {
             }
             String described = w.call(meta("describe", "schemaName", "main", "objectName", "注文 表"), T).toString();
             assertTrue(described.contains("table=t, tableColumns=[id]") && described.contains("name=ix"), described);
-            assertTrue(w.call(meta("describe", "objectName", "t"), T).toString().contains("table=注文 表"));
+            Map<String, Object> t = w.call(meta("describe", "objectName", "t"), T);
+            assertTrue(t.toString().contains("table=注文 表"), t.toString());
+            assertTrue(t.get("definition").toString().startsWith("CREATE TABLE t(") && !t.containsKey("checkConstraints") && !t.containsKey("unavailable"), t.toString());
+            assertEquals("CREATE VIEW v as select id from t", w.call(meta("describe", "objectName", "v"), T).get("definition"));
             assertFalse(w.call(meta("search", "namePattern", "name"), T).toString().contains("sqlite_"));
             assertTrue(fails(w, meta("objects", "kind", "FUNCTION")).getMessage().contains("does not store functions"));
             assertTrue(fails(w, Map.of("type", "prepare", "sql", "SELECT nope FROM t")).getMessage().contains("no such column"));

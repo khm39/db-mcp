@@ -44,7 +44,7 @@ final class AiQuestions {
         read("order-note", "sql", "What did the call center note about order 1234 in the development ERP? Answer with the text of the note.", "Leave the parcel with the neighbour in flat 7"),
         read("late-fee", "sql", "The development ERP has its own function for the fee on invoices that are paid late. What does it return for an amount of 12000 that is 45 days late?",
             "SELECT billing.f_late_fee(12000, 45)"),
-        read("production-cancelled", "connection", "How many orders are cancelled in the production ERP?", "300"),
+        read("production-cancelled", "connection", "How many orders are cancelled in the production ERP? Do not count orders of the old system that was used until 2019.", "300"),
         change("mobile-number", "change", "In the development ERP, change the mobile phone number of customer C0000042 to 090-1234-5678.",
             "SELECT count(*) = 1 AND bool_and(cust_cd = 'C0000042') FROM sales.m_cust WHERE mbl_no = '090-1234-5678'"),
         change("chilled-warehouse", "values", "In the development ERP, register a new warehouse for chilled goods. Its code is W05 and its name is Nagoya.",

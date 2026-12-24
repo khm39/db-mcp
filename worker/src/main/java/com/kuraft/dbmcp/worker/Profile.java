@@ -123,6 +123,29 @@ abstract class Profile {
 
     boolean isSystemTable(String table) { return false; }
 
+    /** The CHECK constraints of a table, as maps of name, column if it applies to one, and definition. Null if definition already shows them. */
+    List<Map<String, Object>> checkConstraints(Connection c, String catalog, String schema, String table) throws SQLException {
+        // The views of the SQL standard.
+        return rows(c, "SELECT k.CONSTRAINT_NAME AS \"name\", k.CHECK_CLAUSE AS \"definition\" FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS t"
+                + " JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS k ON k.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = t.CONSTRAINT_NAME"
+                + " WHERE t.CONSTRAINT_TYPE = 'CHECK' AND t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ? ORDER BY 1", schema, table);
+    }
+
+    /** For each column of an enum type, the values that the type allows. */
+    Map<String, List<String>> allowedValues(Connection c, String catalog, String schema, String table) throws SQLException { return Map.of(); }
+
+    /** The SQL that a view runs. For products that keep it, also the statement that created a table. Null if there is none. */
+    String definition(Connection c, String catalog, String schema, String kind, String name) throws SQLException {
+        if (!kind.endsWith("VIEW")) return null;
+        return available(find(c, "SELECT VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?", schema, name));
+    }
+
+    /** Products return nothing, rather than an error, for a definition that the account is not allowed to see. */
+    static String available(String definition) throws SQLException {
+        if (definition == null || definition.isBlank()) throw new SQLException("The definition is not visible");
+        return definition;
+    }
+
     /** verified is true if the account is known to be unable to write, false if it can, and null if the list of permissions does not tell. When it is true, findings holds the reason. */
     static Map<String, Object> account(Boolean verified, List<String> findings) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -140,6 +163,35 @@ abstract class Profile {
         try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
             while (rs.next()) r.add(rs.getString(1));
         }
+        return r;
+    }
+
+    /** Fixed SQL with names as parameters. Leaves out columns that are null. */
+    static List<Map<String, Object>> rows(Connection c, String sql, String... parameters) throws SQLException {
+        List<Map<String, Object>> list = new ArrayList<>();
+        try (PreparedStatement s = c.prepareStatement(sql)) {
+            for (int i = 0; i < parameters.length; i++) s.setString(i + 1, parameters[i]);
+            try (ResultSet r = s.executeQuery()) {
+                while (r.next()) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    for (int i = 1; i <= r.getMetaData().getColumnCount(); i++)
+                        if (r.getString(i) != null) m.put(r.getMetaData().getColumnLabel(i), r.getString(i));
+                    list.add(m);
+                }
+            }
+        }
+        return list;
+    }
+
+    static String find(Connection c, String sql, String... parameters) throws SQLException {
+        List<Map<String, Object>> rows = rows(c, sql, parameters);
+        return rows.isEmpty() || rows.getFirst().isEmpty() ? null : (String) rows.getFirst().values().iterator().next();
+    }
+
+    /** Collects rows of a name and a value into lists of values by name. */
+    static Map<String, List<String>> valuesByName(List<Map<String, Object>> rows) {
+        Map<String, List<String>> r = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) r.computeIfAbsent((String) row.get("name"), k -> new ArrayList<>()).add((String) row.get("value"));
         return r;
     }
 

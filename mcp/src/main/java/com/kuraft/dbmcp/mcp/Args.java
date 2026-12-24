@@ -9,6 +9,7 @@ import java.util.TreeSet;
 
 /** Reads the input of a tool. For mistakes, refuses with a message that shows how to correct them. */
 final class Args {
+    static final int MAX_NAMES = 20;
     private final Map<String, Object> values;
 
     Args(Map<String, Object> values, Set<String> known) throws DbmcpException {
@@ -52,6 +53,23 @@ final class Args {
         if (v == null) return List.of();
         if (v instanceof List<?> l) return (List<Object>) l;
         throw invalid(name + " must be a list of values");
+    }
+
+    boolean has(String name) { return values.get(name) != null; }
+
+    /** The names in one of two arguments: one for a single name, the other for several. */
+    List<String> names(String one, String several) throws DbmcpException {
+        String single = text(one);
+        List<Object> list = list(several);
+        if ((single == null) == list.isEmpty()) throw invalid("Pass either " + one + " or " + several);
+        if (single != null) return List.of(single);
+        if (list.size() > MAX_NAMES) throw invalid("Pass at most " + MAX_NAMES + " " + several);
+        List<String> r = new java.util.ArrayList<>();
+        for (Object o : list) {
+            if (!(o instanceof String s) || s.isBlank()) throw invalid(several + " must be a list of strings");
+            if (!r.contains(s)) r.add(s);
+        }
+        return r;
     }
 
     Integer count(String name) throws DbmcpException {

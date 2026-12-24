@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -41,7 +42,7 @@ import org.junit.jupiter.api.io.TempDir;
 @Tag("ai")
 class AiEvaluation {
     private static final Login READER = new Login("ro", "ro-secret-pw"), WRITER = new Login("rw", "rw-secret-pw"), NOBODY = new Login("", null);
-    private static final String ANSWER = "ANSWER:";
+    private static final String ANSWER = "ANSWER:", FAILED = "(failed) ";
     private static final String RULES = " Use only the db-mcp tools. End your reply with one line that has " + ANSWER
             + " and then only the answer. Write numbers without thousands separators.";
     /** A run waits for the AI most of the time, so there can be more of them than processors. */
@@ -64,6 +65,9 @@ class AiEvaluation {
         String only = System.getProperty("db-mcp.ai.only");
         List<Question> questions = AiQuestions.ALL.stream().filter(q -> only.isEmpty() || List.of(only.split(",")).contains(q.id())).toList();
         report = Files.createDirectories(Path.of(System.getProperty("db-mcp.ai.report")));
+        try (DirectoryStream<Path> old = Files.newDirectoryStream(report)) {
+            for (Path file : old) Files.delete(file);
+        }
         createDatabases();
 
         List<Run> runs = new ArrayList<>();
@@ -71,7 +75,7 @@ class AiEvaluation {
             List<Future<Run>> started = new ArrayList<>();
             for (int i = 1; i <= times; i++) for (String model : models) for (Question q : questions) {
                 String name = q.id() + "-" + model + "-" + i;
-                started.add(pool.submit(() -> run(q, model, name)));
+                started.add(pool.submit(() -> runOrFail(q, model, name)));
             }
             for (Future<Run> f : started) runs.add(f.get());
         }
@@ -80,6 +84,7 @@ class AiEvaluation {
         Files.writeString(report.resolve("runs.json"), Frames.JSON.writeValueAsString(runs));
         System.out.println(summary);
         assertEquals(models.size() * times * questions.size(), runs.size());
+        assertEquals(List.of(), runs.stream().map(Run::answer).filter(answer -> answer.startsWith(FAILED)).toList(), "Some runs did not finish. The report has the others");
     }
 
     private void createDatabases() throws Exception {
@@ -108,6 +113,17 @@ class AiEvaluation {
     /** The SQLite driver runs one statement at a time. */
     private static String[] statements(String sql) {
         return Arrays.stream(sql.split(";\\s*\\n")).filter(s -> !s.isBlank()).toArray(String[]::new);
+    }
+
+    /** A run that did not finish counts as a wrong answer, so that the report still has the results of the others. */
+    private Run runOrFail(Question q, String model, String name) {
+        long start = System.nanoTime();
+        try {
+            return run(q, model, name);
+        } catch (Exception | AssertionError e) {
+            System.out.println(name + " failed: " + e);
+            return new Run(q, model, false, FAILED + e, q.expected(), List.of(), (System.nanoTime() - start) / 1e9, 0, 0);
+        }
     }
 
     private Run run(Question q, String model, String name) throws Exception {

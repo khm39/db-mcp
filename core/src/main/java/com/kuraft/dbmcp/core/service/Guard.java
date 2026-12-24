@@ -107,8 +107,11 @@ final class Guard {
             if (withWarning.startsWith(head)) head = withWarning;
             String message = head + "\n" + Text.oneLine(sql == null ? target : sql, LINE);
             if (file == null) return message;
-            return message + "\nFull SQL" + (warnings.isEmpty() ? "" : " and " + warnings.size() + (warnings.size() == 1 ? " DB message" : " DB messages")) + ": " + file;
+            return message + "\nFull " + (sql == null ? "list" : "SQL") + (warnings.isEmpty() ? "" : " and " + warnings.size() + (warnings.size() == 1 ? " DB message" : " DB messages")) + ": " + file;
         }
+
+        /** Whether the form cannot show everything. SQL always gets a file, a target only if it is too long for its line. */
+        boolean needsFile() { return sql != null || !Text.oneLine(target, LINE).equals(Text.oneLine(target, Integer.MAX_VALUE)); }
 
         String file(Entry e) {
             StringBuilder b = new StringBuilder("-- Connection: ").append(e.name()).append('\n');
@@ -116,7 +119,7 @@ final class Guard {
             warnings.forEach(w -> b.append("-- Message from the database: ").append(comment(w)).append('\n'));
             for (List<Object> set : parameterSets)
                 if (!set.isEmpty()) b.append("-- Parameters: ").append(Frames.JSON.writeValueAsString(set)).append('\n');
-            return b.append(sql).append('\n').toString();
+            return b.append(sql == null ? "-- " + Text.oneLine(target, Integer.MAX_VALUE) : sql).append('\n').toString();
         }
 
         private static String comment(String text) { return text.strip().replaceAll("\\s+", " "); }
@@ -132,7 +135,7 @@ final class Guard {
                 record.put("decision", "session");
                 return;
             }
-            if (q.sql != null) file = savePending(q.file(e));
+            if (q.needsFile()) file = savePending(q.file(e));
             boolean offerSession = caller.session() != null && q.kinds.stream().allMatch(Guard::sessionable);
             Answer answer = answer(caller, q.message(e, file == null ? null : home.display(file)), offerSession);
             record.put("decision", switch (answer) {

@@ -123,6 +123,13 @@ class ReadToolsE2eTest {
         server.fails("RESULT_EXPIRED", "fetch_query_result", arguments("resultSetId", "r-999", "offset", 0));
     }
 
+    @Test void severalTablesAreDescribedInOneCall() {
+        List<?> all = (List<?>) server.ok("get_database_object_description", arguments("connectionId", "dev-pg", "objectNames", List.of("public.orders", "parcels"))).get("descriptions");
+        assertEquals(List.of("orders", "parcels"), all.stream().map(d -> (Object) ((Map<?, ?>) d).get("name")).toList());
+        server.fails("INVALID_ARGUMENT", "get_database_object_description", arguments("connectionId", "dev-pg"));
+        server.fails("INVALID_ARGUMENT", "get_database_object_description", arguments("connectionId", "dev-pg", "objectName", "orders", "objectNames", List.of("parcels")));
+    }
+
     @Test void mistakesAreExplained() {
         server.fails("UNCLASSIFIED", "execute_sql_query", arguments("connectionId", "dev-sqlite", "queryText", "PRAGMA table_info(orders)"));
         assertFalse(rows(server.query("dev-sqlite", "SELECT * FROM pragma_table_info('orders')")).isEmpty());

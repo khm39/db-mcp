@@ -31,12 +31,23 @@ To run one test class, name its module and the class:
 
 The tests start PostgreSQL and MySQL in containers with [Testcontainers](https://testcontainers.com/), and create SQLite and H2 files themselves. Each test uses its own database and settings folder, so your own `~/.db-mcp` is not touched.
 
-GitHub Actions runs `test`, `integrationTest` and `e2eTest` on every pull request. Two more checks are run by hand:
+GitHub Actions runs `test`, `integrationTest` and `e2eTest` on every pull request. Three more checks are run by hand:
 
 | Command | What it checks | When to run it |
 |---|---|---|
 | `./gradlew claudeE2e` | The built jar with the real Claude Code and a fake AI. Needs `claude`, `tmux` and Docker | Before a release, and after you upgrade Jackson or the MCP SDK |
+| `./gradlew :cli:aiEval` | How well a real AI uses the tools. Needs `claude` and Docker, and counts toward the usage of your Claude Code login | Before and after you change a tool or its description |
 | `./gradlew :cli:networkTest` | Every jar a driver depends on is listed. Downloads from Maven Central | After you raise a driver version in `Catalog.java` |
+
+### Measure with a real AI
+
+`aiEval` asks an AI 22 questions about sample databases and gives it only the tools of DB MCP. It counts right answers, tool calls and errors, and writes them to `cli/build/reports/ai-eval`, with a transcript of every run. The questions are in `AiQuestions.java`.
+
+```
+./gradlew :cli:aiEval -PaiModels=claude-sonnet-5-6,claude-haiku-5-5 -PaiTimes=3
+```
+
+The AI does not answer the same way every time, so ask several times and compare the averages before and after your change. To ask only some questions, add `-PaiOnly=low-stock,late-fee`.
 
 ## Modules
 

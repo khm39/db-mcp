@@ -3,6 +3,7 @@ package com.kuraft.dbmcp.worker;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,6 +51,38 @@ final class H2Profile extends Profile {
     }
 
     @Override boolean verifiesReadOnly() { return ownFile; }
+
+    @Override List<Map<String, Object>> checkConstraints(Connection c, String catalog, String schema, String table) throws SQLException {
+        List<Map<String, Object>> r = super.checkConstraints(c, catalog, schema, table);
+        // The constraints of a domain apply to every column of that type.
+        for (Map<String, Object> column : rows(c, "SELECT COLUMN_NAME AS \"name\", DOMAIN_SCHEMA AS \"schema\", DOMAIN_NAME AS \"domain\" FROM INFORMATION_SCHEMA.COLUMNS"
+                + " WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND DOMAIN_NAME IS NOT NULL ORDER BY ORDINAL_POSITION", schema, table)) {
+            // A domain can be based on another one, and then the constraints of both apply.
+            for (String in = (String) column.get("schema"), domain = (String) column.get("domain"); domain != null; ) {
+                for (Map<String, Object> check : rows(c, "SELECT k.CONSTRAINT_NAME AS \"name\", k.CHECK_CLAUSE AS \"definition\" FROM INFORMATION_SCHEMA.DOMAIN_CONSTRAINTS d"
+                        + " JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS k ON k.CONSTRAINT_SCHEMA = d.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = d.CONSTRAINT_NAME"
+                        + " WHERE d.DOMAIN_SCHEMA = ? AND d.DOMAIN_NAME = ? ORDER BY 1", in, domain)) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("name", check.get("name"));
+                    m.put("column", column.get("name"));
+                    m.put("definition", check.get("definition"));
+                    r.add(m);
+                }
+                List<Map<String, Object>> parent = rows(c, "SELECT PARENT_DOMAIN_SCHEMA AS \"schema\", PARENT_DOMAIN_NAME AS \"domain\" FROM INFORMATION_SCHEMA.DOMAINS"
+                        + " WHERE DOMAIN_SCHEMA = ? AND DOMAIN_NAME = ?", in, domain);
+                in = parent.isEmpty() ? null : (String) parent.getFirst().get("schema");
+                domain = parent.isEmpty() ? null : (String) parent.getFirst().get("domain");
+            }
+        }
+        return r;
+    }
+
+    @Override Map<String, List<String>> allowedValues(Connection c, String catalog, String schema, String table) throws SQLException {
+        // An enum in an array has a trailing _ in its identifier.
+        return valuesByName(rows(c, "SELECT o.COLUMN_NAME AS \"name\", e.VALUE_NAME AS \"value\" FROM INFORMATION_SCHEMA.COLUMNS o JOIN INFORMATION_SCHEMA.ENUM_VALUES e"
+                + " ON e.OBJECT_SCHEMA = o.TABLE_SCHEMA AND e.OBJECT_NAME = o.TABLE_NAME AND e.OBJECT_TYPE = 'TABLE' AND TRIM(TRAILING '_' FROM e.ENUM_IDENTIFIER) = o.DTD_IDENTIFIER"
+                + " WHERE o.TABLE_SCHEMA = ? AND o.TABLE_NAME = ? ORDER BY o.ORDINAL_POSITION, e.VALUE_ORDINAL", schema, table));
+    }
 
     @Override Map<String, Object> checkAccount(Connection c) {
         String admin;
