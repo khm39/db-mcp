@@ -7,6 +7,9 @@ CREATE TABLE customers (id bigint PRIMARY KEY, name varchar(100) NOT NULL, email
 CREATE TABLE orders (id int AUTO_INCREMENT PRIMARY KEY, customer_id bigint NOT NULL, status varchar(20) DEFAULT 'new' COMMENT '状態', amount decimal(12,2), created_at datetime,
   INDEX orders_status_idx (status, created_at), CONSTRAINT orders_customer_fk FOREIGN KEY (customer_id) REFERENCES customers(id));
 CREATE VIEW paid_orders AS SELECT * FROM orders WHERE status = 'paid';
+CREATE TABLE parcels (id int PRIMARY KEY, st enum('packed', 'in transit', 'customer''s') NOT NULL, sz char(1) COMMENT 'How big the box is', CONSTRAINT parcels_sz_ck CHECK (sz IN ('S', 'L')))
+  COMMENT='Boxes on the way to a customer';
+CREATE TABLE `dot.ted` (e enum('a\\b', 'c\nd'));
 CREATE TABLE `Odd ``Name` (`Some Col` int); INSERT INTO `Odd ``Name` VALUES (7);
 CREATE TABLE my_isam (id int) ENGINE=MyISAM; INSERT INTO my_isam VALUES (1);
 SET SESSION cte_max_recursion_depth = 10000;

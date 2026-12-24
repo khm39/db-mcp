@@ -67,13 +67,17 @@ final class Tools {
                 "kind", text("The kind. If omitted, tables, views, functions and procedures. Example: TABLE"), "offset", OFFSET), List.of("connectionId"),
             (s, c, a) -> s.metadata(c, a.required("connectionId"), "List: " + place(a, a.text("kind")), located(a, "objects"))),
         new Definition("get_database_object_description", "Describe a table or function",
-            "Returns the columns, types, primary key, foreign keys, tables that refer to this one, indexes and comments of one table or view. Use it to check the names and types of columns before writing SQL. "
+            "Returns the columns, types, primary key, foreign keys, tables that refer to this one, indexes and comments of tables and views. Use it to check the names and types of columns before writing SQL. "
+            + "It also returns what values are accepted (allowedValues of enum columns, checkConstraints) and the SQL of a view (definition). For SQLite, definition is the CREATE statement, which includes the CHECK constraints. "
+            + "To join several tables, describe them all in one call with objectNames. "
             + "If you pass FUNCTION or PROCEDURE as kind, it returns the types of the arguments and the return value. If several functions have the same name, it returns all of them. "
             + "Items that the product could not provide are listed in unavailable. Note that this does not mean the same as empty. It does not return the contents of the table.",
             props("connectionId", CONNECTION, "databaseName", DATABASE, "schemaName", SCHEMA,
                 "kind", text("The kind. Can be omitted for tables and views. FUNCTION for a function, PROCEDURE for a procedure"),
-                "objectName", text("The name of the table or function, without the schema name and without quotes. Example: orders")), List.of("connectionId", "objectName"),
-            (s, c, a) -> s.metadata(c, a.required("connectionId"), "Describe: " + place(a, a.required("objectName")), located(a, "describe"))),
+                "objectName", text("The name of one table or function, without quotes. Example: orders"),
+                "objectNames", names("The names of several tables or functions, up to " + Args.MAX_NAMES + ", instead of objectName. If they are in different schemas, omit schemaName and put the schema in front. Example: [\"sales.orders\", \"stock.products\"]")),
+            List.of("connectionId"),
+            (s, c, a) -> s.metadata(c, a.required("connectionId"), "Describe: " + place(a, String.join(", ", a.names("objectName", "objectNames"))), located(a, "describe"))),
         new Definition("preview_table_data", "Preview table rows",
             "Reads the first rows of a table or view without writing SQL. Use it for a quick look at what values it contains. The rows are in no particular order. "
             + "If you need conditions, sorting, aggregation or joins, use execute_sql_query. "
@@ -124,11 +128,11 @@ final class Tools {
             "Stops running SQL. Pass the sessionId from list_recent_sql_queries. sessionId is the ID of the running SQL, not the ID of the Claude Code conversation. "
             + "Only SQL that was run from this server can be stopped. If it has already ended, stopped is false.",
             props("sessionId", text("The ID of the SQL to stop. Example: q-3")), List.of("sessionId"), (s, c, a) -> s.cancel(c, a.required("sessionId"))),
-        new Definition("search_database_objects", "Search by name",
-            "Searches all schemas for tables, views, columns, functions and procedures by name, and returns up to 200 of them. Use it when you do not know where something is, as in \"Which table has the customers' email addresses?\". "
-            + "Upper and lower case are treated the same. If you pass part of a name, anything that contains it is found. If you use *, it is compared with the whole name (example: order_*). "
-            + "It does not search comments or the contents of tables. Schemas that the product uses itself are searched only if you specify them in schemaName.",
-            props("connectionId", CONNECTION, "namePattern", text("The name to search for. Examples: email, order_*"), "databaseName", DATABASE, "schemaName", SCHEMA,
+        new Definition("search_database_objects", "Search by name or comment",
+            "Searches the names and comments of tables, views, columns, functions and procedures in all schemas, and returns up to 200 of them. Matches in the name come first. Use it when you do not know where something is, as in \"Which table has the customers' email addresses?\". "
+            + "Upper and lower case are treated the same. Part of a word is enough, so one short word without * finds the most. If you pass several words, all of them must appear. If you use *, it is compared with the whole name, or with a word of the comment (example: order_*). "
+            + "Names are often abbreviated, and comments can be in the language of the user, so also try the user's own words. It does not search the contents of tables. Schemas that the product uses itself are searched only if you specify them in schemaName.",
+            props("connectionId", CONNECTION, "namePattern", text("What to search for in names and comments. Examples: email, order_*"), "databaseName", DATABASE, "schemaName", SCHEMA,
                 "kind", text("The kind. If omitted, all kinds. COLUMN for columns only, TABLE for tables only"), "offset", OFFSET), List.of("connectionId", "namePattern"),
             (s, c, a) -> s.metadata(c, a.required("connectionId"), "Search: " + a.required("namePattern"), located(a, "search"))));
 
@@ -144,6 +148,7 @@ final class Tools {
         m.put("schemaName", a.text("schemaName"));
         m.put("kind", a.text("kind"));
         m.put("objectName", a.text("objectName"));
+        if (a.has("objectNames")) m.put("objectNames", a.names("objectName", "objectNames"));
         m.put("namePattern", a.text("namePattern"));
         m.put("offset", a.offset());
         return m;
@@ -156,6 +161,10 @@ final class Tools {
     }
 
     private static Map<String, Object> text(String description) { return Map.of("type", "string", "description", description); }
+
+    private static Map<String, Object> names(String description) {
+        return Map.of("type", "array", "items", Map.of("type", "string"), "maxItems", Args.MAX_NAMES, "description", description);
+    }
 
     private static Map<String, Object> integer(String description, Integer min, Integer max) {
         Map<String, Object> m = new LinkedHashMap<>();

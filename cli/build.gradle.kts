@@ -44,7 +44,7 @@ testing {
             targets.configureEach {
                 testTask {
                     shouldRunAfter(tasks.test)
-                    useJUnitPlatform { excludeTags("claude") }
+                    useJUnitPlatform { excludeTags("claude", "ai") }
                     jvmArgumentProviders.add(applicationJar)
                     // Each test has its own home and database, so they can run at the same time
                     systemProperty("junit.jupiter.execution.parallel.enabled", true)
@@ -84,6 +84,23 @@ tasks.register<Test>("claudeE2e") {
     jvmArgumentProviders.add(applicationJar)
     systemProperty("junit.jupiter.execution.timeout.default", "3 m")
     // Show how the confirmation form really looks to whoever runs this
+    testLogging.showStandardStreams = true
+    outputs.upToDateWhen { false }
+}
+
+tasks.register<Test>("aiEval") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Lets a real AI answer questions with the tools, and counts right answers and calls. Uses your Claude Code login. Needs claude and Docker"
+    val e2eTest = sourceSets.named("e2eTest").get()
+    testClassesDirs = e2eTest.output.classesDirs
+    classpath = e2eTest.runtimeClasspath
+    useJUnitPlatform { includeTags("ai") }
+    jvmArgumentProviders.add(applicationJar)
+    // For example: -PaiModels=claude-haiku-5-5,claude-sonnet-5-6 -PaiTimes=3 -PaiOnly=low-stock,late-fee
+    systemProperty("db-mcp.ai.models", providers.gradleProperty("aiModels").getOrElse("claude-sonnet-5-6"))
+    systemProperty("db-mcp.ai.times", providers.gradleProperty("aiTimes").getOrElse("1"))
+    systemProperty("db-mcp.ai.only", providers.gradleProperty("aiOnly").getOrElse(""))
+    systemProperty("db-mcp.ai.report", layout.buildDirectory.dir("reports/ai-eval").get().asFile.path)
     testLogging.showStandardStreams = true
     outputs.upToDateWhen { false }
 }

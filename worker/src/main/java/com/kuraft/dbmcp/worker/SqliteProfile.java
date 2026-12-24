@@ -85,5 +85,12 @@ final class SqliteProfile extends Profile {
 
     @Override String onlySchema() { return "main"; }
 
+    /** SQLite has no list of constraints. The CREATE statement in definition shows them. */
+    @Override List<Map<String, Object>> checkConstraints(Connection c, String catalog, String schema, String table) { return null; }
+
+    @Override String definition(Connection c, String catalog, String schema, String kind, String name) throws SQLException {
+        return find(c, "SELECT sql FROM sqlite_schema WHERE type IN ('table', 'view') AND name = ?", name);
+    }
+
     @Override boolean isSystemTable(String table) { return table.startsWith("sqlite_"); }
 }

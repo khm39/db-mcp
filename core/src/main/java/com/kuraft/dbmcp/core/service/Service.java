@@ -263,8 +263,16 @@ public final class Service implements AutoCloseable {
     // ---- Formatting ----
 
     /** If the table information is too long, drops the end of its lists. */
+    @SuppressWarnings("unchecked")
     private static void fit(Map<String, Object> m, int maxChars, int offset) {
-        for (String key : List.of("objects", "schemas", "columns", "routines", "referencedBy", "foreignKeys", "indexes")) {
+        if (m.get("descriptions") instanceof List<?> all) {
+            fitDescriptions(m, (List<Map<String, Object>>) all, maxChars);
+            return;
+        }
+        // A long view or enum must not push out the columns.
+        cutDefinition(m, maxChars, maxChars / 4);
+        cutAllowedValues(m, maxChars, maxChars / 4);
+        for (String key : List.of("objects", "schemas", "columns", "routines", "referencedBy", "foreignKeys", "indexes", "checkConstraints")) {
             int size = Frames.JSON.writeValueAsString(m).length();
             if (size <= maxChars) return;
             if (!(m.get(key) instanceof List<?> list) || list.isEmpty()) continue;
@@ -272,8 +280,57 @@ public final class Service implements AutoCloseable {
             while (keep > 1 && extra > 0) extra -= Frames.JSON.writeValueAsString(list.get(--keep)).length() + 1;
             m.put(key, new ArrayList<>(list.subList(0, keep)));
             if (key.equals("objects")) m.put("nextOffset", offset + keep);
-            else m.put("omitted", key + " was too long, so only " + keep + " of " + list.size() + " are included. Narrow it down by name with search_database_objects");
+            else m.merge("omitted", key + " was too long, so only " + keep + " of " + list.size() + " are included. Narrow it down by name with search_database_objects", (a, b) -> a + ". " + b);
         }
+        cutAllowedValues(m, maxChars, 0);
+        cutDefinition(m, maxChars, 1);
+    }
+
+    /** Shortens the definition as far as needed, but not below atLeast characters. */
+    private static void cutDefinition(Map<String, Object> m, int maxChars, int atLeast) {
+        int extra = Frames.JSON.writeValueAsString(m).length() - maxChars;
+        if (extra > 0 && m.get("definition") instanceof String text) m.put("definition", Text.cut(text, Math.max(text.length() - extra - 1, atLeast)));
+    }
+
+    /** Shortens the longest lists of values as far as needed, while all of them together take more than atLeast characters. */
+    private static void cutAllowedValues(Map<String, Object> m, int maxChars, int atLeast) {
+        if (!(m.get("allowedValues") instanceof Map<?, ?> all)) return;
+        int most = all.values().stream().mapToInt(v -> ((List<?>) v).size()).max().orElse(0);
+        Object before = m.get("omitted");
+        while (most > 1 && Frames.JSON.writeValueAsString(m).length() > maxChars && Frames.JSON.writeValueAsString(m.get("allowedValues")).length() > atLeast) {
+            most -= Math.max(most / 10, 1);
+            Map<Object, List<?>> kept = new LinkedHashMap<>();
+            List<String> cut = new ArrayList<>();
+            for (Map.Entry<?, ?> column : all.entrySet()) {
+                List<?> values = (List<?>) column.getValue();
+                if (values.size() > most) cut.add(String.valueOf(column.getKey()));
+                kept.put(column.getKey(), new ArrayList<>(values.subList(0, Math.min(values.size(), most))));
+            }
+            m.put("allowedValues", kept);
+            m.put("omitted", (before == null ? "" : before + ". ") + "allowedValues was too long, so only the first values are included for: " + String.join(", ", cut));
+        }
+    }
+
+    /** Keeps as many whole descriptions as fit, and says which ones are missing. */
+    private static void fitDescriptions(Map<String, Object> m, List<Map<String, Object>> all, int maxChars) {
+        if (Frames.JSON.writeValueAsString(m).length() <= maxChars) return;
+        int most = maxChars - Math.min(1000, maxChars / 4), room = most, keep = 0; // leaves space for the names of the missing ones
+        while (keep < all.size() && (room -= Frames.JSON.writeValueAsString(all.get(keep)).length() + 1) >= 0) keep++;
+        List<Map<String, Object>> kept = new ArrayList<>(all.subList(0, Math.max(keep, 1)));
+        if (keep == 0) {
+            Map<String, Object> first = new LinkedHashMap<>(all.getFirst());
+            fit(first, most, 0);
+            kept.set(0, first);
+        }
+        m.put("descriptions", kept);
+        if (kept.size() < all.size())
+            m.put("omitted", "The descriptions were too long. Ask again for: " + String.join(", ", all.subList(kept.size(), all.size()).stream().map(Service::nameOf).toList()));
+    }
+
+    private static String nameOf(Map<?, ?> description) {
+        if (description.get("routines") instanceof List<?> l && l.getFirst() instanceof Map<?, ?> routine) return nameOf(routine);
+        Object owner = description.get("schemaName") != null ? description.get("schemaName") : description.get("databaseName");
+        return (owner == null ? "" : owner + ".") + description.get("name");
     }
 
     /** The error text to return to the AI. */

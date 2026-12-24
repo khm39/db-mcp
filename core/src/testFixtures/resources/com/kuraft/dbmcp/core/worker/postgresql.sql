@@ -16,6 +16,12 @@ CREATE TABLE orders (id serial PRIMARY KEY, customer_id bigint NOT NULL REFERENC
 COMMENT ON COLUMN orders.status IS '状態';
 CREATE INDEX orders_status_idx ON orders(status, created_at);
 CREATE VIEW paid_orders AS SELECT * FROM orders WHERE status = 'paid';
+CREATE TYPE parcel_state AS ENUM ('packed', 'in transit', 'customer''s');
+CREATE DOMAIN positive AS int CHECK (VALUE > 0);
+CREATE TABLE parcels (id positive PRIMARY KEY, st parcel_state NOT NULL, seen parcel_state[], sz char(1) CONSTRAINT parcels_sz_ck CHECK (sz IN ('S', 'L')));
+COMMENT ON TABLE parcels IS 'Boxes on the way to a customer';
+COMMENT ON COLUMN parcels.sz IS 'How big the box is';
+CREATE TABLE "dot.ted" (id int);
 CREATE TABLE "Odd ""Name" ("Some Col" int);
 INSERT INTO "Odd ""Name" VALUES (7);
 INSERT INTO customers SELECT g, 'customer ' || g, 'c' || g || '@example.com' FROM generate_series(1, 3000) g;

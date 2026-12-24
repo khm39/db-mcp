@@ -118,6 +118,38 @@ class ServiceTest {
         assertTrue(com.kuraft.dbmcp.wire.Frames.JSON.writeValueAsString(one).length() <= 20_000);
     }
 
+    @Test void longDescriptionsAreCut() throws Exception {
+        t.connection("short", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "[limits]\nmax_result_chars = 2500\n");
+        Map<String, Object> request = Map.of("what", "describe", "objectNames", List.of("orders", "customers", "types_t", "parcels"));
+        Map<String, Object> all = s.metadata(caller(null), "pg", "x", request), some = s.metadata(caller(null), "short", "x", request);
+        assertEquals(4, ((List<?>) all.get("descriptions")).size());
+        assertNull(all.get("omitted"));
+        assertEquals(((List<?>) all.get("descriptions")).getFirst(), ((List<?>) some.get("descriptions")).getFirst(), "what is included is whole");
+        assertTrue(some.get("omitted").toString().endsWith("public.types_t, public.parcels"), some.get("omitted").toString());
+        Map<String, Object> wide = s.metadata(caller(null), "short", "x", Map.of("what", "describe", "objectNames", List.of("pg_catalog.pg_stat_activity", "parcels")));
+        assertTrue(com.kuraft.dbmcp.wire.Frames.JSON.writeValueAsString(wide).length() <= 2500, wide.toString());
+        assertTrue(wide.get("omitted").toString().endsWith("public.parcels"), wide.toString());
+    }
+
+    @Test void longEnumsAndViewsLeaveRoomForTheColumns() throws Exception {
+        String url = TestDb.freshPostgresUrl();
+        TestDb.PG.run(url, "admin", "admin-pw",
+                "DO $$ BEGIN EXECUTE 'CREATE TYPE many AS ENUM (' || (SELECT string_agg(quote_literal('value number ' || g), ',') FROM generate_series(1, 2000) g) || ')'; END $$",
+                "CREATE TABLE coded (id int, code many)", "GRANT SELECT ON coded TO ro",
+                "DO $$ BEGIN EXECUTE 'CREATE VIEW longest AS SELECT ' || (SELECT string_agg('id + ' || g || ' AS column_' || g, ',') FROM generate_series(1, 200) g) || ' FROM orders WHERE status <> ' || quote_literal(repeat('x', 8000)); END $$",
+                "GRANT SELECT ON longest TO ro");
+        t.connection("long", "postgresql", url, "ro", "ro-secret-pw", "");
+        Map<String, Object> coded = s.metadata(caller(null), "long", "x", Map.of("what", "describe", "objectName", "coded"));
+        assertTrue(com.kuraft.dbmcp.wire.Frames.JSON.writeValueAsString(coded).length() <= 20_000);
+        assertEquals(2, ((List<?>) coded.get("columns")).size());
+        assertTrue(((List<?>) ((Map<?, ?>) coded.get("allowedValues")).get("code")).size() > 100, coded.toString());
+        assertTrue(coded.get("omitted").toString().contains("code"), coded.toString());
+        Map<String, Object> longest = s.metadata(caller(null), "long", "x", Map.of("what", "describe", "objectName", "longest"));
+        assertTrue(com.kuraft.dbmcp.wire.Frames.JSON.writeValueAsString(longest).length() <= 20_000);
+        assertEquals(200, ((List<?>) longest.get("columns")).size());
+        assertTrue(longest.get("definition").toString().endsWith("…"));
+    }
+
     @Test void heldResultsBelongToTheConversation() throws Exception {
         Map<String, Object> r = query("pg", "S1", "SELECT id FROM orders");
         String id = (String) r.get("resultSetId");
@@ -162,6 +194,18 @@ class ServiceTest {
         assertEquals(ErrorCode.APPROVAL_DECLINED, fails(() -> s.preview(caller(null), "ask", null, null, "orders", 5)));
         available = false;
         assertEquals(ErrorCode.APPROVAL_UNAVAILABLE, fails(() -> query("ask", null, "SELECT 1")));
+    }
+
+    @Test void theFormLeadsToEveryNameThatWillBeDescribed() throws Exception {
+        t.connection("ask", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "[permissions]\nread = \"ask\"\n");
+        Map<String, Object> request = Map.of("what", "describe", "objectNames", List.of("orders"));
+        s.metadata(caller(null), "ask", "Describe: orders", request);
+        assertEquals("ask (development): Run a read\nDescribe: orders", asked.getLast());
+        s.metadata(caller(null), "ask", "Describe: " + "orders, ".repeat(15) + "salaries", request);
+        String[] lines = asked.getLast().split("\n");
+        assertEquals(3, lines.length);
+        assertTrue(lines[1].endsWith("…") && lines[2].startsWith("Full list: "), asked.getLast());
+        try (var left = Files.list(t.home.pending())) { assertEquals(0, left.count()); }
     }
 
     @Test void sessionPermitLastsOnlyForTheConversation() throws Exception {

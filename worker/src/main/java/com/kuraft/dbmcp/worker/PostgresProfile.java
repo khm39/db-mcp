@@ -159,6 +159,32 @@ final class PostgresProfile extends Profile {
 
     @Override boolean verifiesReadOnly() { return true; }
 
+    private static final String TABLE = " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = ? AND c.relname = ?";
+    /** Each column with its type, and the types behind it: what a domain is based on, and what an array holds. */
+    private static final String TYPES = "WITH RECURSIVE t(num, name, type) AS (SELECT a.attnum, a.attname, a.atttypid FROM pg_catalog.pg_class c" + TABLE
+            + " JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped"
+            + " UNION ALL SELECT t.num, t.name, CASE WHEN y.typtype = 'd' THEN y.typbasetype ELSE y.typelem END FROM t JOIN pg_catalog.pg_type y ON y.oid = t.type"
+            + " WHERE y.typtype = 'd' OR y.typcategory = 'A' AND y.typelem <> 0) ";
+
+    @Override List<Map<String, Object>> checkConstraints(Connection c, String catalog, String schema, String table) throws SQLException {
+        List<Map<String, Object>> r = rows(c, "SELECT k.conname AS name, pg_catalog.pg_get_constraintdef(k.oid, true) AS definition FROM pg_catalog.pg_class c" + TABLE
+                + " JOIN pg_catalog.pg_constraint k ON k.conrelid = c.oid AND k.contype = 'c' ORDER BY 1", schema, table);
+        // The constraints of a domain apply to every column of that type.
+        r.addAll(rows(c, TYPES + "SELECT k.conname AS name, t.name AS column, pg_catalog.pg_get_constraintdef(k.oid, true) AS definition"
+                + " FROM t JOIN pg_catalog.pg_constraint k ON k.contypid = t.type AND k.contype = 'c' ORDER BY t.num, 1", schema, table));
+        return r;
+    }
+
+    @Override Map<String, List<String>> allowedValues(Connection c, String catalog, String schema, String table) throws SQLException {
+        return valuesByName(rows(c, TYPES + "SELECT t.name AS name, e.enumlabel AS value FROM t JOIN pg_catalog.pg_enum e ON e.enumtypid = t.type ORDER BY t.num, e.enumsortorder",
+                schema, table));
+    }
+
+    @Override String definition(Connection c, String catalog, String schema, String kind, String name) throws SQLException {
+        if (!kind.endsWith("VIEW")) return null;
+        return available(find(c, "SELECT pg_catalog.pg_get_viewdef(c.oid, true) FROM pg_catalog.pg_class c" + TABLE, schema, name));
+    }
+
     @Override boolean isSystemSchema(String catalog, String schema) {
         return schema != null && (schema.startsWith("pg_") || schema.equals("information_schema"));
     }

@@ -13,13 +13,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /** Reads information about schemas and tables in the way all JDBC drivers share. */
 final class Metadata {
     private static final int PAGE = 200;
     private static final int MAX_TEXT = 1000;
+    private static final int MAX_DEFINITION = 10_000;
 
     private final Connection c;
     private final DatabaseMetaData d;
@@ -42,8 +45,9 @@ final class Metadata {
         return switch (String.valueOf(m.get("what"))) {
             case "schemas" -> schemas();
             case "kinds" -> Map.of("kinds", kinds());
-            case "objects" -> page(objects(database, schema, kind, x -> true, true), offset);
-            case "describe" -> describe(database, schema, kind, (String) m.get("objectName"));
+            case "objects" -> page(objects(database, schema, kind, (name, comment) -> true, true), offset);
+            case "describe" -> m.get("objectNames") instanceof List<?> names ? describeAll(database, schema, kind, names)
+                    : describe(database, schema, kind, (String) m.get("objectName"));
             case "search" -> search(database, schema, kind, (String) m.get("namePattern"), offset);
             case "locate" -> locate(database, schema, (String) m.get("objectName"));
             default -> throw new Failure("DRIVER_FAILED", "Unknown kind of information: " + m.get("what"));
@@ -105,7 +109,7 @@ final class Metadata {
     }
 
     /** If kind is null, tables, views, functions and procedures. Indexes, types and so on are returned only when asked for. */
-    private List<Map<String, Object>> objects(String database, String schema, String kind, Predicate<String> name, boolean system)
+    private List<Map<String, Object>> objects(String database, String schema, String kind, BiPredicate<String, String> filter, boolean system)
             throws SQLException, Failure {
         List<Map<String, Object>> list = new ArrayList<>();
         String wanted = kind == null ? null : kind.strip().toUpperCase(Locale.ROOT);
@@ -115,7 +119,7 @@ final class Metadata {
                 while (r.next()) {
                     String type = r.getString("TABLE_TYPE");
                     add(list, r.getString("TABLE_CAT"), r.getString("TABLE_SCHEM"), type == null ? "TABLE" : type.strip(),
-                            r.getString("TABLE_NAME"), null, r.getString("REMARKS"), name, system);
+                            r.getString("TABLE_NAME"), null, r.getString("REMARKS"), filter, system);
                 }
             }
         }
@@ -129,7 +133,7 @@ final class Metadata {
             try (ResultSet r = d.getFunctions(database, pattern(schema), "%")) {
                 while (r.next())
                     add(list, r.getString("FUNCTION_CAT"), r.getString("FUNCTION_SCHEM"), "FUNCTION", r.getString("FUNCTION_NAME"),
-                            r.getString("SPECIFIC_NAME"), r.getString("REMARKS"), name, system);
+                            r.getString("SPECIFIC_NAME"), r.getString("REMARKS"), filter, system);
             } catch (SQLException | AbstractMethodError e) {
                 if (wanted != null) throw e;
             }
@@ -141,7 +145,7 @@ final class Metadata {
                 while (r.next()) {
                     if (functions.contains(r.getString("PROCEDURE_CAT") + "\0" + r.getString("PROCEDURE_SCHEM") + "\0" + r.getString("SPECIFIC_NAME"))) continue;
                     add(list, r.getString("PROCEDURE_CAT"), r.getString("PROCEDURE_SCHEM"), "PROCEDURE", r.getString("PROCEDURE_NAME"),
-                            r.getString("SPECIFIC_NAME"), r.getString("REMARKS"), name, system);
+                            r.getString("SPECIFIC_NAME"), r.getString("REMARKS"), filter, system);
                 }
             } catch (SQLException | AbstractMethodError e) {
                 if (wanted != null) throw e;
@@ -172,8 +176,10 @@ final class Metadata {
     }
 
     private void add(List<Map<String, Object>> list, String database, String schema, String kind, String name, String specific,
-            String comment, Predicate<String> filter, boolean system) {
-        if (!filter.test(name) || !system && profile.isSystemSchema(database, schema)) return;
+            String comment, BiPredicate<String, String> filter, boolean system) {
+        // MySQL returns VIEW as the comment of a view.
+        if (comment != null && (comment.isBlank() || comment.equals(kind))) comment = null;
+        if (!filter.test(name, comment) || !system && profile.isSystemSchema(database, schema)) return;
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("databaseName", database);
         m.put("schemaName", schema);
@@ -181,8 +187,7 @@ final class Metadata {
         m.put("name", name);
         // Where functions with the same name can differ by their arguments, also return a name that tells them apart.
         if (specific != null && !specific.equals(name)) m.put("specificName", specific);
-        // MySQL returns VIEW as the comment of a view.
-        if (comment != null && !comment.isBlank() && !comment.equals(kind)) m.put("comment", Values.cut(comment, 200));
+        if (comment != null) m.put("comment", Values.cut(comment, 200));
         list.add(m);
     }
 
@@ -203,11 +208,14 @@ final class Metadata {
         return m;
     }
 
-    /** Ignores case. A text with * or % is matched against the whole name, any other text against part of it. */
+    /** Whether a text has * or %, so that it is compared with a whole name, comment or word of a comment. */
+    private static boolean isPattern(String text) { return text.contains("*") || text.contains("%"); }
+
+    /** Ignores case. A pattern is compared with the whole text. Otherwise, every word must appear somewhere in the text. */
     static Predicate<String> matcher(String text) {
-        if (!text.contains("*") && !text.contains("%")) {
-            String lower = text.toLowerCase(Locale.ROOT);
-            return s -> s.toLowerCase(Locale.ROOT).contains(lower);
+        if (!isPattern(text)) {
+            List<String> words = List.of(text.strip().toLowerCase(Locale.ROOT).split("\\s+"));
+            return s -> words.stream().allMatch(s.toLowerCase(Locale.ROOT)::contains);
         }
         StringBuilder regex = new StringBuilder();
         for (String part : text.replace('%', '*').splitWithDelimiters("\\*", -1))
@@ -216,16 +224,21 @@ final class Metadata {
         return s -> p.matcher(s).matches();
     }
 
+    /** Finds objects whose name or comment matches. Those whose name matches come first. */
     private Map<String, Object> search(String database, String schema, String kind, String text, int offset) throws SQLException, Failure {
-        Predicate<String> name = matcher(text);
+        Predicate<String> matcher = matcher(text);
+        BiPredicate<String, String> filter = (name, comment) -> comment == null ? matcher.test(name)
+                : isPattern(text) ? matcher.test(name) || matcher.test(comment) || Stream.of(comment.split("[^\\p{L}\\p{N}_]+")).anyMatch(matcher)
+                // One word can be in the name and another in the comment.
+                : matcher.test(name + "\n" + comment);
         boolean column = "COLUMN".equalsIgnoreCase(kind);
-        List<Map<String, Object>> list = column ? new ArrayList<>() : objects(database, schema, kind, name, database != null || schema != null);
+        List<Map<String, Object>> list = column ? new ArrayList<>() : objects(database, schema, kind, filter, database != null || schema != null);
         if (kind == null || column) {
             try (ResultSet r = d.getColumns(database, pattern(schema), "%", "%")) {
                 while (r.next()) {
                     String cat = r.getString("TABLE_CAT"), sch = r.getString("TABLE_SCHEM"), table = r.getString("TABLE_NAME");
-                    String columnName = r.getString("COLUMN_NAME"), type = r.getString("TYPE_NAME");
-                    if (!name.test(columnName) || database == null && schema == null && (profile.isSystemSchema(cat, sch) || profile.isSystemTable(table))) continue;
+                    String columnName = r.getString("COLUMN_NAME"), type = r.getString("TYPE_NAME"), comment = r.getString("REMARKS");
+                    if (!filter.test(columnName, comment) || database == null && schema == null && (profile.isSystemSchema(cat, sch) || profile.isSystemTable(table))) continue;
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("databaseName", cat);
                     m.put("schemaName", sch);
@@ -233,11 +246,13 @@ final class Metadata {
                     m.put("table", table);
                     m.put("name", columnName);
                     m.put("type", type);
+                    if (comment != null && !comment.isBlank()) m.put("comment", Values.cut(comment, 200));
                     list.add(m);
                 }
             }
             sort(list);
         }
+        list.sort(Comparator.comparing(m -> !matcher.test((String) m.get("name"))));
         return page(list, offset);
     }
 
@@ -275,7 +290,7 @@ final class Metadata {
             }
         }
         if (exact.isEmpty() && similar.isEmpty())
-            similar.addAll(objects(database, schema, kind == null || types == null ? null : kind, n -> n.equalsIgnoreCase(name), true).stream()
+            similar.addAll(objects(database, schema, kind == null || types == null ? null : kind, (n, comment) -> n.equalsIgnoreCase(name), true).stream()
                     .filter(m -> !"FUNCTION".equals(m.get("kind")) && !"PROCEDURE".equals(m.get("kind"))).toList());
         List<Map<String, Object>> hits = exact.isEmpty() ? similar : exact;
         if (hits.size() > 1) {
@@ -292,7 +307,51 @@ final class Metadata {
         return new LinkedHashMap<>(hits.getFirst());
     }
 
+    /** Describes several objects. One that cannot be described does not spoil the others. */
+    private Map<String, Object> describeAll(String database, String schema, String kind, List<?> names) throws SQLException {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Object name : names) {
+            try {
+                list.add(describe(database, schema, kind, (String) name));
+            } catch (Failure e) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("name", name);
+                m.put("error", e.getMessage());
+                list.add(m);
+            }
+        }
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("descriptions", list);
+        return r;
+    }
+
+    /** A name can have its schema in front, as in SQL. */
     private Map<String, Object> describe(String database, String schema, String kind, String name) throws SQLException, Failure {
+        Failure failure;
+        try {
+            return describeExactly(database, schema, kind, name);
+        } catch (Failure e) {
+            failure = e;
+        }
+        String given = profile.usesCatalogOnly() ? database : schema;
+        boolean split = false;
+        // The name of the table can have dots too, so try every dot.
+        for (int dot = name.lastIndexOf('.'); dot > 0; dot = name.lastIndexOf('.', dot - 1)) {
+            String owner = name.substring(0, dot), own = name.substring(dot + 1);
+            if (own.isEmpty() || given != null && !given.equalsIgnoreCase(owner)) continue;
+            // The schema can be given both ways. Then it is the same one.
+            if (given != null) owner = given;
+            try {
+                return profile.usesCatalogOnly() ? describeExactly(owner, null, kind, own) : describeExactly(database, owner, kind, own);
+            } catch (Failure e) {
+                if (!split) failure = e;
+                split = true;
+            }
+        }
+        throw failure;
+    }
+
+    private Map<String, Object> describeExactly(String database, String schema, String kind, String name) throws SQLException, Failure {
         if ("FUNCTION".equalsIgnoreCase(kind) || "PROCEDURE".equalsIgnoreCase(kind))
             return routine(database, schema, kind.equalsIgnoreCase("FUNCTION"), name);
         Map<String, Object> m = find(database, schema, kind, name);
@@ -303,18 +362,41 @@ final class Metadata {
         part(m, unavailable, "foreignKeys", () -> keys(d.getImportedKeys(cat, sch, table), "FK", "PK"));
         part(m, unavailable, "referencedBy", () -> keys(d.getExportedKeys(cat, sch, table), "PK", "FK"));
         part(m, unavailable, "indexes", () -> indexes(cat, sch, table));
+        part(m, unavailable, "allowedValues", () -> allowedValues(cat, sch, table));
+        part(m, unavailable, "checkConstraints", () -> profile.checkConstraints(c, cat, sch, table));
+        part(m, unavailable, "definition", () -> definition(cat, sch, String.valueOf(m.get("kind")), table));
         if (!unavailable.isEmpty()) m.put("unavailable", unavailable);
         return m;
     }
 
     private interface Part { Object get() throws SQLException; }
 
-    private static void part(Map<String, Object> m, List<String> unavailable, String name, Part part) {
+    /** Adds one item. Leaves it out if it is null, which means that it does not apply here. */
+    private void part(Map<String, Object> m, List<String> unavailable, String name, Part part) {
         try {
-            m.put(name, part.get());
+            Object value = part.get();
+            if (value != null) m.put(name, value);
         } catch (SQLException | RuntimeException | AbstractMethodError e) {
             unavailable.add(name);
+            // Some products refuse every further statement of the transaction after an error.
+            try {
+                c.rollback();
+            } catch (SQLException | RuntimeException ignored) {
+                // A database without transactions.
+            }
         }
+    }
+
+    /** The values of each enum column by the name of the column, or null if there are none. */
+    private Map<String, List<String>> allowedValues(String cat, String sch, String table) throws SQLException {
+        Map<String, List<String>> r = profile.allowedValues(c, cat, sch, table);
+        return r.isEmpty() ? null : r;
+    }
+
+    private String definition(String cat, String sch, String kind, String table) throws SQLException {
+        String text = profile.definition(c, cat, sch, kind, table);
+        if (text == null || text.length() <= MAX_DEFINITION) return text;
+        return Values.cut(text, MAX_DEFINITION) + "\n… (the first " + MAX_DEFINITION + " of " + text.length() + " characters)";
     }
 
     private List<Map<String, Object>> columns(String cat, String sch, String table) throws SQLException {
@@ -408,8 +490,8 @@ final class Metadata {
 
     private Map<String, Object> routine(String database, String schema, boolean function, String name) throws SQLException, Failure {
         String own = function ? "FUNCTION" : "PROCEDURE";
-        List<Map<String, Object>> hits = objects(database, schema, own, n -> n.equalsIgnoreCase(name), true);
-        if (hits.isEmpty()) hits = objects(database, schema, own, n -> true, true).stream()
+        List<Map<String, Object>> hits = objects(database, schema, own, (n, comment) -> n.equalsIgnoreCase(name), true);
+        if (hits.isEmpty()) hits = objects(database, schema, own, (n, comment) -> true, true).stream()
                 .filter(m -> name.equals(m.get("specificName"))).toList();
         if (hits.isEmpty()) throw new Failure("SQL_ERROR", "Not found: " + name + ". Look for it with search_database_objects");
         List<Map<String, Object>> list = new ArrayList<>();
