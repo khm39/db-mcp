@@ -1,15 +1,7 @@
 plugins {
     id("db-mcp.driver-tests-conventions")
+    id("db-mcp.worker-jar-conventions")
     `java-test-fixtures`
-}
-
-val workerJar = configurations.dependencyScope("workerJar")
-val workerJarFile = configurations.resolvable("workerJarFile") {
-    extendsFrom(workerJar.get())
-    attributes {
-        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
-        attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.SHADOWED))
-    }
 }
 
 dependencies {
@@ -17,8 +9,6 @@ dependencies {
     implementation(libs.jackson.dataformat.toml)
 
     testFixturesImplementation(libs.testcontainers.postgresql)
-
-    workerJar(project(":worker"))
 }
 
 testing {
@@ -42,7 +32,7 @@ testing {
                     // クラスごとにプロセスもコンテナも分かれるので、同時に流しても混ざらない
                     maxParallelForks = 3
                     forkEvery = 1
-                    jvmArgumentProviders.add(JarsProperty("db-mcp.test.workerJar", files(workerJarFile)))
+                    jvmArgumentProviders.add(JarsProperty("db-mcp.test.workerJar", files(configurations.workerJarFile)))
                 }
             }
         }

@@ -1,15 +1,7 @@
 plugins {
     id("db-mcp.driver-tests-conventions")
     id("db-mcp.fat-jar-conventions")
-}
-
-val workerJar = configurations.dependencyScope("workerJar")
-val workerJarFile = configurations.resolvable("workerJarFile") {
-    extendsFrom(workerJar.get())
-    attributes {
-        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
-        attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.SHADOWED))
-    }
+    id("db-mcp.worker-jar-conventions")
 }
 
 dependencies {
@@ -20,13 +12,11 @@ dependencies {
     implementation(libs.maven.resolver.supplier)
     implementation(libs.picocli)
     runtimeOnly(libs.slf4j.nop)
-
-    workerJar(project(":worker"))
 }
 
 // ドライバ用プロセスのjarを、そのまま中に入れる
 tasks.processResources {
-    from(workerJarFile)
+    from(configurations.workerJarFile)
 }
 
 tasks.shadowJar {
