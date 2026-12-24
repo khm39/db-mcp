@@ -17,7 +17,7 @@ import javax.inject.Inject
 
 /**
  * jarに入れる部品のライセンスと著作権の表示を、部品ごとのフォルダに集める。
- * 1つのjarにまとめると同じ名前の表示が上書きされて消えるので、分けて残す。表示が見つからない部品があれば失敗する。
+ * 1つのjarにまとめると同じ名前の表示が上書きされて消えるので、分けて残す。ライセンスの本文が見つからない部品があれば失敗する。
  */
 @CacheableTask
 abstract class ThirdPartyLicenses : DefaultTask() {
@@ -25,10 +25,11 @@ abstract class ThirdPartyLicenses : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val jars: ConfigurableFileCollection
 
-    /** 表示を中に持たない部品の名前と、代わりに入れるファイルの名前 */
+    /** ライセンスの本文を中に持たない部品の名前と、代わりに入れるファイルの名前 */
     @get:Input
     abstract val missing: MapProperty<String, String>
 
+    /** 代わりに入れるファイルの置き場所。「部品の名前-NOTICE.txt」があれば、部品が持つ表示に加えて入れる */
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val texts: DirectoryProperty
@@ -48,13 +49,16 @@ abstract class ThirdPartyLicenses : DefaultTask() {
         jars.forEach { jar ->
             val found = archives.zipTree(jar).matching { include(NOTICES) }
             val name = jar.nameWithoutExtension.replace(Regex("-\\d.*"), "")
+            // NOTICEだけでは足りないので、ライセンスの本文があるかを見る
+            val noLicense = found.matching { include(LICENSE) }.isEmpty
             val text = missing.get()[name]
-            if (found.isEmpty && text == null) {
-                throw GradleException("${jar.name} にライセンスの表示がない。third-party-licenses/ に本文を置き、fat-jar-conventions の一覧に足す")
+            if (noLicense && text == null) {
+                throw GradleException("${jar.name} にライセンスの本文がない。third-party-licenses/ に本文を置き、fat-jar-conventions の一覧に足す")
             }
             files.copy {
                 from(found) { eachFile { path = path.removePrefix("META-INF/") } }
-                if (found.isEmpty) from(texts.file(text!!)) { rename { "LICENSE" } }
+                if (noLicense) from(texts.file(text!!)) { rename { "LICENSE" } }
+                from(texts.file("$name-NOTICE.txt"))
                 into(output.dir(jar.nameWithoutExtension))
                 includeEmptyDirs = false
             }
@@ -62,7 +66,9 @@ abstract class ThirdPartyLicenses : DefaultTask() {
     }
 
     companion object {
+        private const val LICENSE = "META-INF/LICENSE*"
+
         /** 部品のjarの中で、ライセンスと著作権の表示がある場所 */
-        val NOTICES = listOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*-LICENSE", "licenses/**")
+        val NOTICES = listOf(LICENSE, "META-INF/NOTICE*", "META-INF/*-LICENSE", "licenses/**")
     }
 }

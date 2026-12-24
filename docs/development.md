@@ -62,7 +62,7 @@ Two boundaries keep the modules separate:
 
 Every version is in `gradle/libs.versions.toml`. Build settings that modules share are in the convention plugins in `build-logic`.
 
-- **Licenses**: `db-mcp.jar` contains its dependencies, so it also carries their license and copyright notices, in `META-INF/licenses`. The build copies them from each dependency and fails if one has none. In that case, check that its license is compatible with Apache License 2.0 and allowed for redistribution, then add it to the list in `db-mcp.fat-jar-conventions.gradle.kts`.
+- **Licenses**: `db-mcp.jar` contains its dependencies, so it also carries their license and copyright notices, in `META-INF/licenses`. The build copies them from each dependency and fails if one has no license text. In that case, check that its license is compatible with Apache License 2.0, put the text in `third-party-licenses`, and add it to the list in `db-mcp.fat-jar-conventions.gradle.kts`. Notices that a dependency leaves out of its jar go in `third-party-licenses/NAME-NOTICE.txt`.
 - **Jackson** stays on 3.1. With 3.2.1, the confirmation form in MCP SDK 2.2.1 stopped working without any error. If you upgrade it, run `./gradlew claudeE2e` and check that the form appears.
 - **MCP SDK**: `StdioTransport` exists because SDK 2.2.1 discards the notification sent when Esc is pressed. When you move to SDK 3.0, first check whether `StdioTransport` can be removed.
 - **JDBC drivers**: PostgreSQL, SQLite and H2 have their versions in both `Catalog.java` and `gradle/libs.versions.toml`. Keep them the same.
