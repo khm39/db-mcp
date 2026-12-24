@@ -18,7 +18,7 @@ import java.util.List;
 
 /** コマンドの入口。 */
 public final class Main {
-    static final String VERSION = "0.3.0";
+    static final String VERSION = "0.3.1";
     private static final String HELP = """
         dbmcp %s  DBを読み書きするためのMCPサーバー
 

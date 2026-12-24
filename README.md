@@ -1,7 +1,7 @@
 # dbmcp
 
 dbmcp is an MCP server that lets Claude Code read and write databases. It supports **PostgreSQL, SQLite and H2**. You can connect other databases by registering their JDBC jar, but they are not guaranteed to work.
-The current version is 0.3.0. Connections start out read-only, and writing works only on the connections where you allow it.
+The current version is 0.3.1. Connections start out read-only, and writing works only on the connections where you allow it.
 
 dbmcp's own messages, prompts and forms are in Japanese. This document quotes them as they appear, with an English translation.
 
