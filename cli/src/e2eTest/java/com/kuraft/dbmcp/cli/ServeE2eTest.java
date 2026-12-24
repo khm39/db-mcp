@@ -31,6 +31,7 @@ class ServeE2eTest {
             t.answer("ダウンロードして登録しますか.*: ", "y");
             t.answer("DBのファイルの場所.*: ", db.toString());
             t.answer("番号 \\[1\\]: ", "");
+            t.answer("この接続先を登録しますか.*: ", "y");
             t.expect("使えるようになりました");
             t.finish(0);
         }

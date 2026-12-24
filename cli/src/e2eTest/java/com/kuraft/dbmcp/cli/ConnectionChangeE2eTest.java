@@ -57,8 +57,8 @@ class ConnectionChangeE2eTest {
         Tty t = home.dbmcp("connection", "write", name);
         t.answer("ユーザー名（.*: ", user);
         t.answer("番号 \\[1\\]: ", "");
-        t.answer("画面には出ません）: ", password);
         t.answer("番号 \\[1\\]: ", choice);
+        t.answer("画面には出ません）: ", password);
         t.expect("\\+ write.user = " + user);
         t.answer("この設定にしますか.*: ", reply);
         return t;
@@ -92,9 +92,24 @@ class ConnectionChangeE2eTest {
         assertEquals(after, Files.readString(file), "「今のまま変えない」では変わらない");
     }
 
+    @Test void writingFromArguments() throws Exception {
+        postgres();
+        try (Tty t = home.dbmcp("connection", "write", "dev-pg", "--write-user", "rw", "--write-secret", "vault", "--permissions", "write-freely")) {
+            t.answer("書き込み用（rw）のパスワード（画面には出ません）: ", "rw-secret-pw");
+            t.answer("この設定にしますか.*: ", "y");
+            t.expect("書き込み用アカウントで接続できました");
+            t.finish(0);
+        }
+        assertTrue(Files.readString(file).contains("\nchange = \"allow\""));
+        try (Tty t = home.dbmcp("connection", "write", "dev-pg", "--write-user", "other")) {
+            t.expect("登録済みです。変えるときは");
+            t.finish(1);
+        }
+    }
+
     @Test void h2WarnsThatSchemaChangesCannotBeUndone() throws Exception {
         home.connection("dev-h2", DEVELOPMENT, TestDb.H2, UserHome.h2(dir.resolve("h2db")), new Login("reader", "reader-pw"), null, UserHome.READ_ONLY);
-        try (Tty t = write("dev-h2", "sa", "admin-pw", "1", "")) {
+        try (Tty t = write("dev-h2", "sa", "admin-pw", "1", "y")) {
             t.expect("表定義の変更は、この製品では取り消せません");
             t.finish(0);
         }
@@ -131,6 +146,9 @@ class ConnectionChangeE2eTest {
             assertEquals(1, o.exit(), command);
             assertTrue(o.err().contains("端末でだけ"), o.err());
         }
+        Output all = home.withoutTerminal("connection", "add", "new", "--environment", "development", "--driver", "sqlite", "--file", "/tmp/a.db", "--permissions", "write-freely");
+        assertEquals(1, all.exit(), "値がそろっていても、人の確認が要る");
+        assertTrue(all.err().contains("端末でだけ"), all.err());
         assertEquals(before, Files.readString(file));
     }
 }

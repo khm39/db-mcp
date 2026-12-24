@@ -1,7 +1,12 @@
 package com.kuraft.dbmcp.cli;
 
+import com.kuraft.dbmcp.cli.Connections.Login;
+import com.kuraft.dbmcp.cli.Connections.Template;
+import com.kuraft.dbmcp.cli.Connections.Writing;
 import com.kuraft.dbmcp.cli.Terminal.Stop;
 import com.kuraft.dbmcp.core.DbmcpException;
+import com.kuraft.dbmcp.core.config.ConnectionConfig.SecretKind;
+import com.kuraft.dbmcp.core.config.Environment;
 import com.kuraft.dbmcp.mcp.DbmcpServer;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -19,6 +24,7 @@ import picocli.CommandLine;
 import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.MissingParameterException;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.ArgSpec;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Model.OptionSpec;
@@ -50,6 +56,8 @@ final class Cli implements Runnable {
                 .addSubcommand(new DoctorCommand(context)).addSubcommand(new LogCommand(context)).addSubcommand(new Completion()).addSubcommand(new Serve(context));
         root.getCommandSpec().version(Main.VERSION);
         translate(root);
+        // @ で始まる値を、ファイルの中身に置き換えさせない。
+        root.setExpandAtFiles(false);
         return root.setOut(new PrintWriter(System.out, true)).setErr(new PrintWriter(System.err, true))
                 .setParameterExceptionHandler((e, args) -> misused(e)).setExecutionExceptionHandler((e, command, parsed) -> failed(e, command.getErr()));
     }
@@ -91,9 +99,13 @@ final class Cli implements Runnable {
         }
         if (e instanceof MissingParameterException m) return "足りない指定があります: " + String.join("、", m.getMissing().stream().map(Cli::label).toList());
         if (e instanceof MutuallyExclusiveArgsException) return "一緒には使えない指定があります";
-        if (e.getArgSpec() != null && e.getValue() != null) return "値の形が違います: " + label(e.getArgSpec()) + " " + e.getValue();
+        if (e.getArgSpec() != null && e.getValue() != null) return "値の形が違います: " + label(e.getArgSpec()) + " " + e.getValue() + choices(e.getArgSpec());
         if (!e.getCommandLine().getSubcommands().isEmpty()) return "続くコマンドを指定してください";
         return "コマンドの書き方が違います: " + e.getMessage();
+    }
+
+    private static String choices(ArgSpec a) {
+        return a.completionCandidates() == null ? "" : "\n使える値: " + String.join("、", a.completionCandidates());
     }
 
     private static String label(ArgSpec a) { return a instanceof OptionSpec o ? o.longestName() : a.paramLabel(); }
@@ -155,19 +167,22 @@ final class Cli implements Runnable {
     @Command(name = "install", description = "JDBCドライバをダウンロードして登録する")
     private static final class DriverInstall extends Action {
         @Parameters(paramLabel = "<名前>", description = "driver list に出る名前か、グループ:名前:版") String name;
+        @Option(names = "--class", paramLabel = "<クラス>", description = "ドライバのクラス名。driver list にない製品で、jarから分からないときに使う") String driverClass;
 
         DriverInstall(Context context) { super(context); }
 
-        @Override void act() throws IOException { new Drivers(context.ready(), context.terminal()).install(name); }
+        @Override void act() throws IOException { new Drivers(context.ready(), context.terminal()).install(name, driverClass); }
     }
 
     @Command(name = "add", description = "手元のjarを登録する")
     private static final class DriverAdd extends Action {
         @Parameters(paramLabel = "<jar>", arity = "1..*", description = "ドライバのjarと、一緒に要るjar") List<Path> jars;
+        @Option(names = "--name", paramLabel = "<名前>", description = "ドライバの名前。なければ尋ねる") String name;
+        @Option(names = "--class", paramLabel = "<クラス>", description = "ドライバのクラス名。なければjarから探し、決まらなければ尋ねる") String driverClass;
 
         DriverAdd(Context context) { super(context); }
 
-        @Override void act() throws IOException { new Drivers(context.ready(), context.terminal()).add(jars); }
+        @Override void act() throws IOException { new Drivers(context.ready(), context.terminal()).add(jars, name, driverClass); }
     }
 
     @Command(name = "list", description = "登録済みのドライバと、ダウンロードできるドライバの一覧")
@@ -199,18 +214,46 @@ final class Cli implements Runnable {
         NamedConnectionAction(Context context) { super(context); }
     }
 
-    @Command(name = "add", description = "接続先を追加する")
-    private static final class ConnectionAdd extends ConnectionAction {
-        ConnectionAdd(Context context) { super(context); }
+    private static final String WRITE_HELP = "データの変更を、write-freely は確認なしで、write-carefully は確認してから行う。危険な変更と表定義の変更は、どちらも毎回確認する。";
 
-        @Override void act(Connections c) throws IOException, DbmcpException { c.add(); }
+    /** connection add と connection write で同じ、書き込み用アカウントの指定。 */
+    private static final class WriteAccount {
+        @Option(names = "--write-user", paramLabel = "<ユーザー名>", description = "書き込み用のユーザー名") String user;
+        @Option(names = "--write-secret", paramLabel = "<方法>", description = "書き込み用のパスワードの扱い。--secret と同じ") SecretKind secret;
+        @Option(names = "--write-secret-command", paramLabel = "<コマンド>", arity = "1..*", description = "書き込み用のパスワードを取り出すコマンドと引数") List<String> command;
+
+        Login login() { return new Login(user, secret, command); }
     }
 
-    @Command(name = "write", description = "書き込めるようにする（本番を除く）")
+    @Command(name = "add", description = "接続先を追加する。指定しなかった値は尋ねる。最後に、内容の確認とパスワードの入力を求める")
+    private static final class ConnectionAdd extends ConnectionAction {
+        @Parameters(paramLabel = "<名前>", arity = "0..1", description = "接続先の名前。AIにはこの名前だけが見える") String name;
+        @Option(names = "--environment", paramLabel = "<環境>", description = "${COMPLETION-CANDIDATES}") Environment environment;
+        @Option(names = "--driver", paramLabel = "<ドライバ>", description = "driver list に出る名前") String driver;
+        @Option(names = "--url", paramLabel = "<URL>", description = "接続URL。ユーザー名とパスワードは含めない") String url;
+        @Option(names = "--file", paramLabel = "<ファイル>", description = "SQLiteのファイル。--url の代わりに使う") String file;
+        @Option(names = "--user", paramLabel = "<ユーザー名>", description = "読み取り用のユーザー名") String user;
+        @Option(names = "--secret", paramLabel = "<方法>", description = "読み取り用のパスワードの扱い。vault は端末で入力して保管、command はコマンドから取り出す、none はパスワードなし") SecretKind secret;
+        @Option(names = "--secret-command", paramLabel = "<コマンド>", arity = "1..*", description = "読み取り用のパスワードを取り出すコマンドと引数。例: op read op://dev/pg/password。--secret のように、ここにあるのと同じ名前の引数を含むコマンドは、--secret command だけを指定し、尋ねられてから入力する") List<String> command;
+        @Option(names = "--allow-unverified", negatable = true, description = "書き込めないと確かめられないアカウントでも、確認なしで読む。--no-allow-unverified なら読む前に確認する") Boolean allowUnverified;
+        @Option(names = "--permissions", paramLabel = "<権限>", description = "${COMPLETION-CANDIDATES}。" + WRITE_HELP + "本番では read-only だけ") Template permissions;
+        @Mixin WriteAccount write;
+
+        ConnectionAdd(Context context) { super(context); }
+
+        @Override void act(Connections c) throws IOException, DbmcpException {
+            c.add(new Connections.New(name, environment, driver, url, file, new Login(user, secret, command), allowUnverified, permissions, write.login()));
+        }
+    }
+
+    @Command(name = "write", description = "書き込めるようにする（本番を除く）。指定しなかった値は尋ね、最後に確認を求める")
     private static final class ConnectionWrite extends NamedConnectionAction {
+        @Option(names = "--permissions", paramLabel = "<権限>", description = "${COMPLETION-CANDIDATES}。" + WRITE_HELP + "keep は今のまま変えない") Writing permissions;
+        @Mixin WriteAccount write;
+
         ConnectionWrite(Context context) { super(context); }
 
-        @Override void act(Connections c) throws IOException, DbmcpException { c.write(name); }
+        @Override void act(Connections c) throws IOException, DbmcpException { c.write(name, write.login(), permissions); }
     }
 
     @Command(name = "list", description = "接続先の一覧")

@@ -18,7 +18,12 @@ public record ConnectionConfig(String name, Environment environment, String driv
     private static final Pattern SECRET_IN_URL = Pattern.compile("(?i)(password|passwd|pwd|passphrase|secret|token|credential|api_?key)[^=&;,()?]*=|://[^/@?]*:[^/@?]*@|:thin:[^@/]*/[^@]+@");
     private static final Pattern USER_IN_URL = Pattern.compile("(?i)[?&;:,(](user|username|uid)=|://[^/?]*@");
 
-    public enum SecretKind { VAULT, COMMAND, NONE }
+    public enum SecretKind {
+        VAULT, COMMAND, NONE;
+
+        /** 設定ファイルと引数で使う名前。 */
+        @Override public String toString() { return name().toLowerCase(java.util.Locale.ROOT); }
+    }
 
     public record Account(String user, SecretKind secret, List<String> command, boolean allowUnverified) {
         private static Account read(Toml t, boolean read) {
@@ -148,7 +153,7 @@ public record ConnectionConfig(String name, Environment environment, String driv
 
     private static void account(StringBuilder b, Account a) {
         b.append("user = ").append(Toml.quote(a.user)).append('\n');
-        b.append("secret = ").append(Toml.quote(a.secret.name().toLowerCase(java.util.Locale.ROOT))).append("             # vault / command / none\n");
+        b.append("secret = ").append(Toml.quote(a.secret.toString())).append("             # vault / command / none\n");
         if (!a.command.isEmpty()) b.append("secret_command = [").append(String.join(", ", a.command.stream().map(Toml::quote).toList())).append("]\n");
     }
 }

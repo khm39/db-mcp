@@ -17,6 +17,16 @@ class ConnectionsTest {
         assertTrue(Connections.sqliteProblem(dir + "/a.db?open_mode=6").contains("?"));
     }
 
+    @Test void confirmationShowsHiddenCharacters() {
+        assertEquals("ro\\u000a  権限\\u001b[2K\\u202e", Connections.visible("ro\n  権限\u001b[2K\u202e"));
+        assertEquals("ユーザー a", Connections.visible("ユーザー a"));
+    }
+
+    @Test void argumentsAreStrippedLikeAnswers() {
+        assertEquals("", new Connections.Login(" ", null, null).user());
+        assertEquals("ro", new Connections.Login(" ro ", null, null).user());
+    }
+
     @Test void knownDriversKeepTheirReading() {
         assertEquals("mysql", Catalog.profileOf("com.mysql.cj.jdbc.Driver"));
         assertEquals("sqlite", Catalog.profileOf("org.sqlite.JDBC"));

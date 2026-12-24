@@ -8,4 +8,7 @@ public enum Environment {
     Environment(String label) { this.label = label; }
 
     public String key() { return name().toLowerCase(java.util.Locale.ROOT); }
+
+    /** 引数で使う名前。 */
+    @Override public String toString() { return key(); }
 }
