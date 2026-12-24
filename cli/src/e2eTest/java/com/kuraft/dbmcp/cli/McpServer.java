@@ -71,6 +71,8 @@ final class McpServer implements AutoCloseable {
         Map<String, String> environment = new LinkedHashMap<>(home.environment());
         environment.put("LANG", "C");
         transport = new Transport(ServerParameters.builder(home.script().toString()).args("serve").env(environment).build());
+        // 失敗したときに理由が分かるよう、試験の報告に残す
+        transport.setStdErrorHandler(line -> System.err.println("db-mcp serve: " + line));
         var builder = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(60)).initializationTimeout(Duration.ofSeconds(60));
         if (forms) builder.capabilities(ClientCapabilities.builder().elicitation().build()).elicitation(this::answer);
         client = builder.build();
