@@ -33,6 +33,8 @@ final class McpServer implements AutoCloseable {
     /** 承認フォームへの答え方。 */
     enum Reply {
         ONCE, SESSION, DENY,
+        /** フォームの答えではなく、確認そのものを断る。フォームを出さずにこう答えるアプリもある。 */
+        DECLINE,
         /** フォームを閉じる。 */
         CLOSE,
         /** 答えないまま待たせる。 */
@@ -61,13 +63,19 @@ final class McpServer implements AutoCloseable {
     private final CountDownLatch closing = new CountDownLatch(1);
     private final Transport transport;
 
-    McpServer(UserHome home) {
+    McpServer(UserHome home) { this(home, true); }
+
+    /** forms が false なら、確認のフォームに対応していないアプリになる。 */
+    McpServer(UserHome home, boolean forms) {
         // 日本語を扱えない環境変数でも、日本語のやりとりが崩れないことを確かめる
         Map<String, String> environment = new LinkedHashMap<>(home.environment());
         environment.put("LANG", "C");
         transport = new Transport(ServerParameters.builder(home.script().toString()).args("serve").env(environment).build());
-        client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(60)).initializationTimeout(Duration.ofSeconds(60))
-                .capabilities(ClientCapabilities.builder().elicitation().build()).elicitation(this::answer).build();
+        // 失敗したときに理由が分かるよう、試験の報告に残す
+        transport.setStdErrorHandler(line -> System.err.println("db-mcp serve: " + line));
+        var builder = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(60)).initializationTimeout(Duration.ofSeconds(60));
+        if (forms) builder.capabilities(ClientCapabilities.builder().elicitation().build()).elicitation(this::answer);
+        client = builder.build();
         client.initialize();
     }
 
@@ -81,6 +89,7 @@ final class McpServer implements AutoCloseable {
                 Thread.currentThread().interrupt();
             }
         }
+        if (r == Reply.DECLINE) return new ElicitResult(ElicitResult.Action.DECLINE, null);
         if (r == Reply.IGNORE || r == Reply.CLOSE) return new ElicitResult(ElicitResult.Action.CANCEL, null);
         return new ElicitResult(ElicitResult.Action.ACCEPT, Map.of("decision", r.name().toLowerCase(Locale.ROOT)));
     }

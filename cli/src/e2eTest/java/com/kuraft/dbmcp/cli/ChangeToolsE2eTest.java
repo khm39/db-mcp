@@ -152,7 +152,11 @@ class ChangeToolsE2eTest {
         server = new McpServer(home);
         server.reply = Reply.IGNORE;
         Running waiting = server.start("execute_sql_change", ONE_ORDER);
-        Await.until("フォームが出る", () -> server.forms.size() == 1);
+        Await.until("フォームが出る", () -> {
+            // エラーで終わっていたら、待ち続けずに、その理由を見せる
+            assertFalse(waiting.answered(), () -> "フォームを出さずに答えた: " + waiting.text());
+            return server.forms.size() == 1;
+        });
         waiting.cancel();
         Await.until("止まったことを記録する", () -> !home.log("dev-pg").isEmpty());
         Map<String, Object> r = home.log("dev-pg").getLast();

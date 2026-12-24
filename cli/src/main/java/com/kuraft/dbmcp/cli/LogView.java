@@ -1,6 +1,5 @@
 package com.kuraft.dbmcp.cli;
 
-import com.kuraft.dbmcp.cli.Terminal.Stop;
 import com.kuraft.dbmcp.core.config.Home;
 import com.kuraft.dbmcp.wire.Frames;
 import java.io.IOException;
@@ -9,7 +8,6 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -26,41 +24,13 @@ final class LogView {
     private LogView() {}
 
     /** どの記録を見せるか。connection が null なら、すべての接続先。 */
-    private record Filter(String connection, LocalDate date, int count, boolean errors) {
-        static Filter of(List<String> args) {
-            String connection = null;
-            LocalDate date = LocalDate.now();
-            int count = 50;
-            boolean errors = false;
-            for (int i = 0; i < args.size(); i++) {
-                String a = args.get(i);
-                if (a.equals("--errors")) {
-                    errors = true;
-                    continue;
-                }
-                if (i + 1 >= args.size()) throw new Stop("値がありません: " + a);
-                String v = args.get(++i);
-                try {
-                    switch (a) {
-                        case "--connection" -> connection = v;
-                        case "--date" -> date = LocalDate.parse(v);
-                        case "--count" -> count = Integer.parseInt(v);
-                        default -> throw new Stop("知らない指定です: " + a);
-                    }
-                } catch (DateTimeParseException | NumberFormatException e) {
-                    throw new Stop("値の形が違います: " + a + " " + v);
-                }
-            }
-            return new Filter(connection, date, count, errors);
-        }
-
+    record Filter(String connection, LocalDate date, int count, boolean errors) {
         boolean accepts(Map<String, Object> r) {
             return (connection == null || connection.equals(r.get("connection"))) && (!errors || r.get("error") != null || unfinished(r));
         }
     }
 
-    static void show(Home home, List<String> args, Consumer<String> out) throws IOException {
-        Filter filter = Filter.of(args);
+    static void show(Home home, Filter filter, Consumer<String> out) throws IOException {
         List<Map<String, Object>> records = read(home.logs().resolve(filter.date.toString()));
         // 変更の前に書いた記録は、終わった記録があれば出さない。なければ、途中で止まったと分かるように残す。
         Set<Object> finished = records.stream().filter(r -> !unfinished(r)).map(r -> r.get("callId")).collect(Collectors.toSet());

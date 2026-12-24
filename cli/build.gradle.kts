@@ -18,6 +18,7 @@ dependencies {
     implementation(project(":wire"))
     implementation(libs.jackson.databind)
     implementation(libs.maven.resolver.supplier)
+    implementation(libs.picocli)
     runtimeOnly(libs.slf4j.nop)
 
     workerJar(project(":worker"))

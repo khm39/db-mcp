@@ -125,7 +125,7 @@ final class Doctor {
         approvals.check(key, e);
         if (e.config().environment() == Environment.PRODUCTION) throw new Stop("環境が本番なので、--write-test は実行しません");
         if (e.config().write() == null)
-            throw new Stop("--write-test には、表を作れるアカウントが要ります。\n" + home.display(home.connectionConfig(name)) + " に [write] を足して db-mcp connection approve " + name + " を実行するか、db-mcp connection write " + name + " で登録してください");
+            throw new Stop("--write-test には、表を作れるアカウントが要ります。\n" + home.display(home.connectionConfig(name)) + " に [write] を足して db-mcp connection review " + name + " を実行するか、db-mcp connection write " + name + " で登録してください");
         byte[] random = new byte[4];
         new SecureRandom().nextBytes(random);
         String table = "db_mcp_test_" + java.util.HexFormat.of().formatHex(random);

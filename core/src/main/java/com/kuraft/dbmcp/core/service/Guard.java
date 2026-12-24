@@ -92,7 +92,7 @@ final class Guard {
     void requireForm(Caller caller, Map<String, Object> record) throws DbmcpException {
         if (caller.approver().available()) return;
         record.put("decision", "unavailable");
-        throw new DbmcpException(ErrorCode.APPROVAL_UNAVAILABLE, "この操作には利用者の確認が要りますが、確認のフォームを出せません");
+        throw new DbmcpException(ErrorCode.APPROVAL_UNAVAILABLE, "この操作には利用者の確認が要りますが、このアプリは確認のフォームに対応していません");
     }
 
     /**
@@ -138,11 +138,12 @@ final class Guard {
             record.put("decision", switch (answer) {
                 case ONCE -> "once";
                 case SESSION -> "session";
-                case DENIED -> "declined";
+                case DENIED, DECLINED -> "declined";
                 case NO_ANSWER -> "noAnswer";
             });
             caller.cancellation().check();
             if (answer == Answer.DENIED) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "利用者が許可しませんでした");
+            if (answer == Answer.DECLINED) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "利用者が断ったか、アプリが確認のフォームを出さずに断りました");
             if (answer == Answer.NO_ANSWER) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "利用者の答えがありませんでした");
             if (answer == Answer.SESSION && offerSession) q.kinds.forEach(k -> sessions.grant(caller.session(), e.name(), k, fingerprint));
         } catch (IOException x) {
@@ -153,7 +154,7 @@ final class Guard {
         }
         // 答えを待つ間に設定が変わっていたら、承認した内容とは別のものになる。
         if (!Approvals.fingerprint(databases.approved(e.name())).equals(fingerprint))
-            throw new DbmcpException(ErrorCode.CONFIG_CHANGED, "確認の間に、接続先の設定が変わりました。もう一度実行してください", "db-mcp connection approve " + e.name());
+            throw new DbmcpException(ErrorCode.CONFIG_CHANGED, "確認の間に、接続先の設定が変わりました。もう一度実行してください", "db-mcp connection review " + e.name());
     }
 
     /** 答えを待つ。待つ間に止められたら、フォームが開いたままでも待つのをやめる。 */

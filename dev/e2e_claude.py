@@ -111,7 +111,7 @@ def connection(name, permission):
     text, n = re.subn(r'^(read|change) = "\w+"', r'\1 = "%s"' % permission, text, flags=re.M)
     assert n == 2, text
     (CONNECTIONS / (name + '.toml')).write_text(text)
-    t = db_mcp('connection', 'approve', name)
+    t = db_mcp('connection', 'review', name)
     t.answer('承認しますか.*: ', 'y')
     t.answer('画面には出ません）: ', 'ro-secret-pw')
     t.answer('画面には出ません）: ', 'rw-secret-pw')
@@ -120,7 +120,7 @@ def connection(name, permission):
 
 def install(url):
     """利用者と同じ手順で、DB MCP を入れて接続先を登録する。"""
-    t = Tty(['java', '-jar', JAR, 'setup'], ENV)
+    t = Tty(['java', '-jar', JAR, 'setup', '--client', 'claude-code'], ENV)
     t.answer('行いますか', '')
     done(t)
     t = db_mcp('driver', 'add', DRIVER)

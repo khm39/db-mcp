@@ -35,7 +35,7 @@ final class FormApprover implements Approver {
             System.err.println("db-mcp: 確認の答えがありませんでした: " + e.getClass().getSimpleName());
             return Answer.NO_ANSWER;
         }
-        if (r.action() == ElicitResult.Action.DECLINE) return Answer.DENIED;
+        if (r.action() == ElicitResult.Action.DECLINE) return Answer.DECLINED;
         if (r.action() != ElicitResult.Action.ACCEPT || r.content() == null) return Answer.NO_ANSWER;
         Object decision = r.content().get("decision");
         if ("once".equals(decision)) return Answer.ONCE;

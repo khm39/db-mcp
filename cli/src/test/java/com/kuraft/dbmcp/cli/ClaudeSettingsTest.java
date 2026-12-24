@@ -6,6 +6,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 class ClaudeSettingsTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -14,16 +15,16 @@ class ClaudeSettingsTest {
              "hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"check"}]}],
                       "Stop":[{"hooks":[{"type":"command","command":"bell"}]}]}}""";
 
-    private static ClaudeSettings open(String text) throws Exception { return new ClaudeSettings(text, "~/.db-mcp"); }
+    private static ClaudeSettings open(ObjectNode root) { return new ClaudeSettings(root, "~/.db-mcp"); }
 
     private static String added(String text) throws Exception {
-        ClaudeSettings s = open(text);
-        s.add();
-        return s.text();
+        ObjectNode root = JsonFile.parse(text);
+        open(root).add();
+        return JsonFile.text(root);
     }
 
     @Test void addsRulesAndHooksToNothing() throws Exception {
-        for (String empty : new String[] {null, "", "{}"}) {
+        for (String empty : new String[] {"", "{}"}) {
             JsonNode n = JSON.readTree(added(empty));
             assertEquals("mcp__db-mcp__*", n.at("/permissions/allow/0").stringValue());
             assertEquals("mcp__db-mcp__sync_session", n.at("/permissions/deny/0").stringValue());
@@ -39,17 +40,18 @@ class ClaudeSettingsTest {
         assertEquals("Bash(ls)", n.at("/permissions/allow/0").stringValue());
         assertEquals("check", n.at("/hooks/PreToolUse/0/hooks/0/command").stringValue());
         assertEquals(2, n.at("/hooks/PreToolUse").size());
-        ClaudeSettings back = open(after);
-        back.remove();
-        assertEquals(JSON.readTree(OTHERS), JSON.readTree(back.text()));
+        ObjectNode back = JsonFile.parse(after);
+        open(back).remove();
+        assertEquals(JSON.readTree(OTHERS), back);
     }
 
     @Test void secondAddChangesNothing() throws Exception {
         String once = added(OTHERS);
-        ClaudeSettings s = open(once);
+        ObjectNode root = JsonFile.parse(once);
+        ClaudeSettings s = open(root);
         s.add();
         assertEquals(List.of(), s.changes);
-        assertEquals(once, s.text());
+        assertEquals(once, JsonFile.text(root));
     }
 
     @Test void replacesOldFormOfOurHookButKeepsNeighbours() throws Exception {
@@ -63,13 +65,13 @@ class ClaudeSettingsTest {
     }
 
     @Test void removeFromCleanFileChangesNothing() throws Exception {
-        ClaudeSettings s = open(OTHERS);
+        ClaudeSettings s = open(JsonFile.parse(OTHERS));
         s.remove();
         assertEquals(List.of(), s.changes);
     }
 
     @Test void refusesShapesItDoesNotKnow() {
         for (String bad : new String[] {"{\"a\":", "[]", "{\"permissions\":[]}", "{\"permissions\":{\"deny\":\"x\"}}", "{\"hooks\":{\"PreToolUse\":{}}}", "{ // コメント\n}"})
-            assertThrows(ClaudeSettings.UnusableException.class, () -> added(bad), bad);
+            assertThrows(JsonFile.UnusableException.class, () -> added(bad), bad);
     }
 }
