@@ -40,7 +40,7 @@ mvn install -DskipTests
 java -jar cli/target/dbmcp.jar setup
 ```
 
-This installs dbmcp in `~/.dbmcp` and registers it with Claude Code. It shows you the changes to your Claude Code settings first, and writes them only after you confirm. It keeps a copy of your original settings files.
+This installs dbmcp in `~/.dbmcp`, registers it with Claude Code, and adds the permission rules and hooks it needs. It shows you the changes to your Claude Code settings first, and writes them only after you confirm. It keeps a copy of your original settings files.
 
 **3. Add a database**
 
