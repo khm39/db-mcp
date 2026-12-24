@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -120,6 +121,13 @@ final class MavenDownload implements AutoCloseable {
     /** jarの大きさ。分からなければ -1。 */
     long size(Artifact a) {
         String url = repositoryUrl + a.getGroupId().replace('.', '/') + "/" + a.getArtifactId() + "/" + a.getVersion() + "/" + a.getArtifactId() + "-" + a.getVersion() + ".jar";
+        if (!url.startsWith("http")) { // file:///… の入手元。HTTPでは尋ねられない
+            try {
+                return Files.size(Path.of(URI.create(url)));
+            } catch (IOException | RuntimeException e) {
+                return -1;
+            }
+        }
         HttpClient.Builder b = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).followRedirects(HttpClient.Redirect.NORMAL);
         if (proxy != null) b.proxy(java.net.ProxySelector.of(new java.net.InetSocketAddress(proxy.getHost(), proxy.getPort())));
         try (HttpClient client = b.build()) {

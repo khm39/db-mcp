@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /** 試験で使うDBと、そのドライバ。PostgreSQLとMySQLは使うときにコンテナで始まり、SQLiteとH2は試験ごとにファイルを作る。 */
@@ -17,6 +18,8 @@ public enum TestDb {
     MY("mysql-connector-j", "com.mysql.cj.jdbc.Driver", "mysql"),
     SQLITE("sqlite-jdbc", "org.sqlite.JDBC", "sqlite"),
     H2("h2", "org.h2.Driver", "h2");
+
+    private static final AtomicInteger FRESH = new AtomicInteger();
 
     public final String driverClass, profile;
     private final String artifact;
@@ -50,6 +53,15 @@ public enum TestDb {
             case MY -> Containers.mysqlUrl();
             case SQLITE, H2 -> throw new IllegalStateException(this + " は、試験ごとにファイルを作る");
         };
+    }
+
+    /** 用意した表が入った、呼ぶたびに新しいPostgreSQLのデータベース。書き換えても、ほかの試験に響かない。 */
+    public static String freshPostgresUrl() throws Exception {
+        String name = "shop_" + FRESH.incrementAndGet();
+        synchronized (FRESH) {
+            PG.run(Containers.postgresUrl("postgres"), Containers.ADMIN, Containers.ADMIN_PASSWORD, "CREATE DATABASE " + name + " TEMPLATE shop");
+        }
+        return Containers.postgresUrl(name);
     }
 
     static Path work() { return Path.of("build", "work").toAbsolutePath(); }

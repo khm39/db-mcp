@@ -35,6 +35,38 @@ tasks.shadowJar {
     }
 }
 
+testing {
+    suites {
+        // できあがったjarを、利用者と同じように端末とMCPのクライアントから動かす試験。Dockerが要る
+        register<JvmTestSuite>("e2eTest") {
+            dependencies {
+                implementation(project())
+                implementation(project(":core"))
+                implementation(project(":wire"))
+                implementation(testFixtures(project(":core")))
+                implementation(libs.jackson.databind)
+                implementation(libs.mcp)
+                implementation(libs.pty4j)
+            }
+            targets.configureEach {
+                testTask {
+                    shouldRunAfter(tasks.test)
+                    jvmArgumentProviders.add(JarsProperty("dbmcp.test.jar", files(tasks.shadowJar)))
+                    // 試験はそれぞれ自分のホームとDBを持つので、同時に流せる
+                    systemProperty("junit.jupiter.execution.parallel.enabled", true)
+                    systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
+                    systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "concurrent")
+                    systemProperty("junit.jupiter.execution.timeout.default", "3 m")
+                }
+            }
+        }
+    }
+}
+
+tasks.check {
+    dependsOn(testing.suites.named("e2eTest"))
+}
+
 tasks.test {
     useJUnitPlatform { excludeTags("network") }
 }
@@ -46,4 +78,17 @@ tasks.register<Test>("networkTest") {
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("network") }
     outputs.upToDateWhen { false }
+}
+
+tasks.register<Exec>("claudeE2e") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "本物のClaude Codeとの通しの試験。リリースの前に流す。claude、tmux、python3、Docker が要る"
+    val jar = tasks.shadowJar.flatMap { it.archiveFile }
+    val drivers = files(configurations.named("driverJars"))
+    val database = rootProject.layout.projectDirectory.file("core/src/testFixtures/resources/com/kuraft/dbmcp/core/worker/postgresql.sql")
+    inputs.files(jar, drivers)
+    commandLine("python3", rootProject.file("dev/e2e_claude.py").path)
+    argumentProviders.add {
+        listOf(jar.get().asFile.path, drivers.single { it.name.startsWith("postgresql-") }.path, database.asFile.path)
+    }
 }

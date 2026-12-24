@@ -7,11 +7,12 @@ import org.testcontainers.utility.MountableFile;
 
 /** 使い捨てのDBのコンテナ。使うときに1度だけ始まり、試験のプロセスが終わるとTestcontainersが片付ける。 */
 final class Containers {
+    static final String ADMIN = "admin", ADMIN_PASSWORD = "admin-pw";
     private static final String INIT = "/docker-entrypoint-initdb.d/shop.sql";
 
     private static final class Postgres {
         static final PostgreSQLContainer DB = new PostgreSQLContainer("postgres:16-alpine")
-                .withDatabaseName("postgres").withUsername("admin").withPassword("admin-pw")
+                .withDatabaseName("postgres").withUsername(ADMIN).withPassword(ADMIN_PASSWORD)
                 .withCopyFileToContainer(sql("postgresql.sql"), INIT);
         static { DB.start(); }
     }
@@ -19,7 +20,7 @@ final class Containers {
     private static final class Mysql {
         // MySQLContainer は、始まったかを確かめるためにドライバをクラスパスに求めるので、使わない
         static final GenericContainer<?> DB = new GenericContainer<>("mysql:8.4")
-                .withEnv("MYSQL_ROOT_PASSWORD", "admin-pw").withExposedPorts(3306)
+                .withEnv("MYSQL_ROOT_PASSWORD", ADMIN_PASSWORD).withExposedPorts(3306)
                 .withCopyFileToContainer(sql("mysql.sql"), INIT)
                 // 準備の間だけ動く一時のサーバーは port: 0 と書く
                 .waitingFor(Wait.forLogMessage(".*ready for connections.* port: 3306 .*", 1));
