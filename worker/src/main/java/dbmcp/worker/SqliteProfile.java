@@ -1,8 +1,11 @@
 package dbmcp.worker;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -20,6 +23,31 @@ final class SqliteProfile extends Profile {
 
     /** SQLITE_OPEN_READONLY。ファイルがなければ、作らずに失敗する。 */
     @Override Map<String, String> readOnlyProperties() { return Map.of("open_mode", "1"); }
+
+    /**
+     * SQLITE_OPEN_READWRITE。ファイルがなければ、作らずに失敗する。
+     * 途中で書き込みに切り替えると、ほかの書き込みとぶつかって失敗しやすいので、初めから書き込みとして始める。
+     */
+    @Override Map<String, String> writeProperties() { return Map.of("open_mode", "2", "transaction_mode", "IMMEDIATE"); }
+
+    /** SQLiteは、頼まないと外部キーを確かめない。 */
+    @Override Map<String, String> defaults() { return Map.of("foreign_keys", "true"); }
+
+    @Override Change.Reversible reversible(Connection c) { return new Change.Reversible(true, true, true); }
+
+    @Override long touchedRows(Connection c) throws SQLException { return Long.parseLong(one(c, "SELECT total_changes()")); }
+
+    @Override boolean driverKeys(Connection c) { return false; }
+
+    /** 分かるのは、最後に足した1行の番号だけ。 */
+    @Override Map<String, Object> generatedKeys(Connection c, PreparedStatement s, long count) throws SQLException {
+        String id = one(c, "SELECT last_insert_rowid()");
+        if (count != 1 || "0".equals(id)) return null;
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("columns", List.of(Map.of("name", "rowid", "type", "INTEGER")));
+        m.put("rows", new ArrayList<>(List.of(List.of(Values.number(id)))));
+        return m;
+    }
 
     @Override void beginReadOnly(Connection c) throws SQLException, Failure {
         if (!c.isReadOnly()) throw notReadOnly();

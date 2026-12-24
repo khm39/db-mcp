@@ -8,6 +8,8 @@ import dbmcp.core.config.ConfigStore;
 import dbmcp.core.config.ConfigStore.Entry;
 import dbmcp.core.config.ConnectionConfig.Use;
 import dbmcp.core.config.Environment;
+import dbmcp.core.config.Permission;
+import dbmcp.core.sql.SqlKind;
 import dbmcp.core.config.Home;
 import dbmcp.core.config.SecureFiles;
 import dbmcp.core.secret.Key;
@@ -59,6 +61,7 @@ final class Doctor {
                 Object readOnly = r.get("accountReadOnly");
                 List<?> findings = r.get("findings") instanceof List<?> f ? f : List.of();
                 WriteTest t = new Approvals(home).writeTest(key, e);
+                if (!writing(pool, e, t)) return Account.FAILED;
                 if (Boolean.TRUE.equals(readOnly)) {
                     out.accept(findings.isEmpty() ? "✓ 読み取り用アカウントには、書き込む権限がありません" : "✓ 書き込めないことを確かめました。" + findings.getFirst());
                     return Account.READ_ONLY;
@@ -83,6 +86,31 @@ final class Doctor {
         }
     }
 
+    /** 書き込み用アカウントでつないでみる。つなげなければ false。 */
+    private boolean writing(WorkerPool pool, Entry e, WriteTest t) {
+        boolean allowed = e.config().permissions().entrySet().stream().anyMatch(p -> p.getKey() != SqlKind.READ && p.getValue() != Permission.DENY);
+        if (e.config().write() == null) {
+            if (allowed) out.accept("! 書き込みを許していますが、書き込み用のアカウントがないので書き込めません。dbmcp connection write " + e.name() + " で登録できます");
+            return true;
+        }
+        try {
+            Map<String, Object> r = pool.use(e, Use.WRITE, w -> w.call(Map.of("type", "checkWrite"), LIMIT, null));
+            out.accept("✓ 書き込み用アカウントで接続できました" + (allowed ? "" : "。ただし、権限の設定で書き込みを禁止しています"));
+            Map<?, ?> can = (Map<?, ?>) r.get("reversible");
+            Object data = can.get("data") == null ? t == null ? null : (Object) t.rollbackWorks() : can.get("data");
+            out.accept(Boolean.TRUE.equals(data) ? "✓ データの変更は、件数が合わなければ取り消せます"
+                    : data == null ? "- データの変更を取り消せるかは、分かりません。dbmcp doctor " + e.name() + " --write-test で確かめられます（開発と検証だけ）。それまでは、危険な変更として扱います"
+                    : "! データの変更を取り消せないので、危険な変更として扱います");
+            if (!Boolean.TRUE.equals(can.get("schema"))) out.accept("- 表定義の変更は、この製品では取り消せません");
+            if (r.get("findings") instanceof List<?> f) f.forEach(x -> out.accept("! 書き込み用アカウント: " + x));
+            return true;
+        } catch (DbmcpException x) {
+            out.accept("✗ 書き込み用アカウント: " + Service.describe(x).replaceFirst("\n.*", ""));
+            if (x.command != null) out.accept("  次のコマンドで直せます: " + x.command);
+            return false;
+        }
+    }
+
     private static String first(Object text) { return String.valueOf(text).lines().findFirst().orElse(""); }
 
     private WorkerPool pool() { return new WorkerPool(home, workerJar, new Secrets(store), LIMIT); }
@@ -95,7 +123,7 @@ final class Doctor {
         approvals.check(key, e);
         if (e.config().environment() == Environment.PRODUCTION) throw new Stop("環境が本番なので、--write-test は実行しません");
         if (e.config().write() == null)
-            throw new Stop("--write-test には、表を作れるアカウントが要ります。\n" + home.display(home.connectionConfig(name)) + " に [write] を足し、dbmcp connection approve " + name + " を実行してください");
+            throw new Stop("--write-test には、表を作れるアカウントが要ります。\n" + home.display(home.connectionConfig(name)) + " に [write] を足して dbmcp connection approve " + name + " を実行するか、dbmcp connection write " + name + " で登録してください");
         byte[] random = new byte[4];
         new SecureRandom().nextBytes(random);
         String table = "dbmcp_test_" + java.util.HexFormat.of().formatHex(random);

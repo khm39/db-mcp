@@ -174,7 +174,7 @@ final class Values {
             try {
                 bind(s, i + 1, p);
             } catch (DateTimeException | IllegalArgumentException | ArithmeticException e) {
-                throw new Failure("SQL_ERROR", "queryParameters の" + (i + 1) + "番目を読めません: " + e.getMessage());
+                throw new Failure("SQL_ERROR", "パラメータの" + (i + 1) + "番目を読めません: " + e.getMessage());
             }
         }
     }

@@ -70,6 +70,20 @@ final class MysqlProfile extends Profile {
         return r;
     }
 
+    /** トランザクションのない種類の表が1つでもあれば、トリガーやビューを通して変わりうるので、取り消せないとみなす。 */
+    @Override Change.Reversible reversible(Connection c) throws SQLException {
+        String other = one(c, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND COALESCE(ENGINE, '') NOT IN ('InnoDB', 'ndbcluster')"
+                + " AND TABLE_SCHEMA NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')");
+        return new Change.Reversible("0".equals(other), false, false);
+    }
+
+    @Override String rollbackProblem(Connection c) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("SHOW WARNINGS")) {
+            while (r.next()) if (r.getInt(2) == 1196) return "取り消せない種類の表があり、変更の一部が残りました: " + r.getString(3);
+        }
+        return null;
+    }
+
     @Override boolean usesCatalogOnly() { return true; }
 
     @Override boolean isSystemSchema(String catalog, String schema) {

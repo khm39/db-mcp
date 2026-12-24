@@ -33,6 +33,9 @@ abstract class Profile {
     /** 読み取り用の接続で必ず使う設定。接続先の [properties] では変えられない。 */
     Map<String, String> readOnlyProperties() { return Map.of(); }
 
+    /** 書き込み用の接続で必ず使う設定。 */
+    Map<String, String> writeProperties() { return Map.of(); }
+
     /** 接続設定の初期値。接続先の [properties] で上書きできる。 */
     Map<String, String> defaults() { return Map.of(); }
 
@@ -64,6 +67,35 @@ abstract class Profile {
 
     /** 表の説明を取るときに使うスキーマの分け方。MySQLはデータベース名だけを使う。 */
     boolean usesCatalogOnly() { return false; }
+
+    /** 書き込みの前の準備。トランザクションの始め方は呼ぶ側が決めてある。 */
+    void beginWrite(Connection c) throws SQLException, Failure {}
+
+    /** 何を取り消せるか。分からない製品では、doctor --write-test の結果で決める。 */
+    Change.Reversible reversible(Connection c) throws SQLException { return new Change.Reversible(null, false, false); }
+
+    /** このトランザクションで変わった行の数。トリガーや外部キーの連動も含む。数えられない製品では -1。 */
+    long touchedRows(Connection c) throws SQLException { return -1; }
+
+    /** 確定のときまで後回しにされる制約を、先に調べる。 */
+    void checkConstraints(Connection c) throws SQLException {}
+
+    /** 取り消したのに残ったものがあれば、その説明。 */
+    String rollbackProblem(Connection c) throws SQLException { return null; }
+
+    /** 書き込み用アカウントが強すぎるときの注意。 */
+    List<String> checkWriteAccount(Connection c) throws SQLException { return List.of(); }
+
+    /** 自動で付いた番号を、準備のときにドライバへ頼むか。 */
+    boolean driverKeys(Connection c) throws SQLException { return c.getMetaData().supportsGetGeneratedKeys(); }
+
+    /** 自動で付いた番号。取れなければ null。 */
+    Map<String, Object> generatedKeys(Connection c, PreparedStatement s, long count) throws SQLException {
+        if (!driverKeys(c)) return null;
+        try (ResultSet r = s.getGeneratedKeys()) {
+            return Values.read(r, 1000, 200_000, 200, typedByValue());
+        }
+    }
 
     /** 列の型ではなく、値ごとに型が決まる製品か。 */
     boolean typedByValue() { return false; }

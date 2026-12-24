@@ -80,7 +80,8 @@ t.expect('ファイルがありません')
 t.answer('DBのファイルの場所.*: ', str(work / 'not-a-db.db'))
 t.expect('SQLiteのDBではないか')
 t.answer('DBのファイルの場所.*: ', str(db))
-t.answer(r'番号 \[1\]: ', '')  # アカウントは尋ねず、権限のひな型だけ
+t.answer(r'番号 \[1\]: ', '2')  # アカウントは尋ねず、権限のひな型だけ
+t.expect('データの変更は、件数が合わなければ取り消せます')
 t.expect('書き込めないことを確かめました')
 t.expect('使えるようになりました')
 assert t.finish() == 0
@@ -171,6 +172,53 @@ assert t.finish() == 0
 r = subprocess.run([dbmcp, 'doctor', 'dev-pg'], env=env, capture_output=True, text=True)
 assert r.returncode == 0, r.stdout
 print(r.stdout)
+
+step('書き込めるようにする')
+f.write_text('# 自分で書いた説明\n' + f.read_text().replace('change = "deny"', 'change = "deny" # 注意', 1))
+r = subprocess.run([dbmcp, 'connection', 'write', 'dev-pg'], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+assert r.returncode == 1 and '端末でだけ' in r.stderr
+
+
+def write(name, user, password, choice, reply):
+    t = Tty([dbmcp, 'connection', 'write', name], env)
+    t.answer('ユーザー名（.*: ', user)
+    t.answer(r'番号 \[1\]: ', '')
+    t.answer('画面には出ません）: ', password)
+    t.answer(r'番号 \[1\]: ', choice)
+    t.expect(r'\+ write.user = ' + user)
+    t.answer('この設定にしますか.*: ', reply)
+    return t
+
+
+saved = f.read_text()
+t = write('dev-pg', 'rw', 'rw-secret-pw', '2', 'n')
+assert t.finish() == 1 and f.read_text() == saved, 'やめたら元のまま'
+t = write('dev-pg', 'rw', 'rw-secret-pw', '2', 'y')
+t.expect('書き込み用アカウントで接続できました')
+assert t.finish() == 0, t.text
+print(t.text)
+text = f.read_text()
+assert text.startswith('# 自分で書いた説明') and 'change = "ask" # 注意' in text and 'max_rows = 5' in text and '[write]\nuser = "rw"' in text, text
+t = Tty([dbmcp, 'connection', 'write', 'dev-pg'], env)
+t.expect('登録済みです')
+t.answer(r'番号 \[1\]: ', '3')
+assert t.finish() == 0 and f.read_text() == text
+t = write('dev-h2', 'sa', 'admin-pw', '1', '')
+t.expect('表定義の変更は、この製品では取り消せません')
+assert t.finish() == 0, t.text
+t = Tty([dbmcp, 'connection', 'write', 'dev-h2server'], env)  # --write-test のために登録済み
+t.answer(r'番号 \[1\]: ', '')
+t.answer('この設定にしますか.*: ', '')
+assert t.finish() == 0, t.text
+p = home / '.dbmcp/config/connections/prod.toml'
+p.write_text(text.replace('"dev-pg"', '"prod"').replace('"development"', '"production"').replace('"ask"', '"deny"').split('[write]')[0])
+t = Tty([dbmcp, 'connection', 'approve', 'prod'], env)
+t.answer('承認しますか.*: ', 'y')
+t.answer('画面には出ません）: ', 'ro-secret-pw')
+assert t.finish() == 0
+t = Tty([dbmcp, 'connection', 'write', 'prod'], env)
+t.expect('環境が本番なので')
+assert t.finish() == 1
 r = subprocess.run([dbmcp, 'connection', 'remove', 'dev-pg'], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 assert r.returncode == 1 and '端末でだけ' in r.stderr and f.exists()
 print('すべて成功')

@@ -54,5 +54,25 @@ final class Args {
         throw invalid(name + " には値の並びを渡してください");
     }
 
+    Integer count(String name) throws DbmcpException {
+        Integer n = integer(name);
+        if (n != null && n < 0) throw invalid(name + " は 0 以上です");
+        return n;
+    }
+
+    /** queryParameters か queryParameterSets。どちらもなければ、パラメータのない1組。 */
+    List<List<Object>> sets() throws DbmcpException {
+        List<Object> sets = list("queryParameterSets"), one = list("queryParameters");
+        if (values.get("queryParameterSets") == null) return List.of(one);
+        if (!one.isEmpty()) throw invalid("queryParameters と queryParameterSets は、どちらか1つだけを渡してください");
+        if (sets.isEmpty()) throw invalid("queryParameterSets が空です");
+        List<List<Object>> r = new java.util.ArrayList<>();
+        for (Object s : sets) {
+            if (!(s instanceof List<?> l)) throw invalid("queryParameterSets には、値の並びをさらに並べてください。例: [[1, \"a\"], [2, \"b\"]]");
+            r.add(new java.util.ArrayList<>(l));
+        }
+        return r;
+    }
+
     static DbmcpException invalid(String message) { return new DbmcpException(ErrorCode.INVALID_ARGUMENT, message); }
 }

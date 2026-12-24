@@ -50,7 +50,7 @@ final class Connections {
         Catalog known = Catalog.ALL.stream().filter(c -> c.driverClass().equals(driver.driverClass())).findFirst().orElse(null);
         char[][] passwords = new char[2][];
         String url;
-        Account read;
+        Account read, write = null;
         if (driver.profile().equals("sqlite")) {
             url = "jdbc:sqlite:" + sqliteFile(t.ask("DBのファイルの場所", null, Connections::sqliteProblem));
             read = new Account("", SecretKind.NONE, List.of(), false);
@@ -65,7 +65,9 @@ final class Connections {
             read = account("読み取り用", passwords, 0);
         }
 
-        ConnectionConfig c = new ConnectionConfig(name, environment, driver.name(), url, read, null, permissions(environment), Limits.DEFAULT, Map.of(), Map.of());
+        Map<SqlKind, Permission> permissions = permissions(environment);
+        if (permissions.get(SqlKind.CHANGE) != Permission.DENY) write = writeAccount(driver, passwords);
+        ConnectionConfig c = new ConnectionConfig(name, environment, driver.name(), url, read, write, permissions, Limits.DEFAULT, Map.of(), Map.of());
         SecureFiles.write(home.connectionConfig(name), c.toToml());
         try {
             Entry e = store.connection(name);
@@ -75,10 +77,13 @@ final class Connections {
             Doctor doctor = new Doctor(store, workerJar, t::print);
             Doctor.Account result = doctor.check(name);
             if (result == Doctor.Account.UNKNOWN && environment != Environment.PRODUCTION
-                    && t.confirm("使い捨ての表で書き込めないことを試すために、表を作れるアカウントも登録しますか", false)) {
-                Account write = account("書き込み用", passwords, 1);
-                SecureFiles.write(home.connectionConfig(name), new ConnectionConfig(name, environment, driver.name(), url, read, write, c.permissions(), c.limits(), c.ownLimits(), c.properties()).toToml());
-                save(store.connection(name), passwords);
+                    && t.confirm(write != null ? "読み取り用アカウントで書き込めないことを、使い捨ての表で試しますか"
+                            : "使い捨ての表で書き込めないことを試すために、表を作れるアカウントも登録しますか", false)) {
+                if (write == null) {
+                    write = account("書き込み用", passwords, 1);
+                    SecureFiles.write(home.connectionConfig(name), new ConnectionConfig(name, environment, driver.name(), url, read, write, c.permissions(), c.limits(), c.ownLimits(), c.properties()).toToml());
+                    save(store.connection(name), passwords);
+                }
                 result = doctor.writeTest(name, t) ? Doctor.Account.READ_ONLY : Doctor.Account.UNVERIFIED;
             }
             if (result == Doctor.Account.UNVERIFIED || result == Doctor.Account.UNKNOWN) offerUnverified(name);
@@ -154,12 +159,102 @@ final class Connections {
     private Map<SqlKind, Permission> permissions(Environment environment) {
         Map<SqlKind, Permission> readOnly = new EnumMap<>(Map.of(SqlKind.READ, Permission.ALLOW, SqlKind.CHANGE, Permission.DENY,
                 SqlKind.RISKY_CHANGE, Permission.DENY, SqlKind.SCHEMA, Permission.DENY));
-        // 今の版は書き込めないが、書き込みに対応した版で効き始める設定なので、本番では選ばせない。
+        // 本番への書き込みは、コマンドでは用意しない。
         if (environment == Environment.PRODUCTION) return readOnly;
-        int n = t.choose("権限のひな型（後からファイルで変えられます）", List.of("読み取りだけ",
-                "開発用。データの変更は確認なし、危険な変更と表定義の変更は毎回確認（書き込みに対応した版で効きます）"), 0);
-        if (n == 1) readOnly.putAll(Map.of(SqlKind.CHANGE, Permission.ALLOW, SqlKind.RISKY_CHANGE, Permission.ASK, SqlKind.SCHEMA, Permission.ASK));
+        int n = t.choose("権限のひな型（後から変えられます）", List.of("読み取りだけ", "開発用。" + FREELY, "慎重に書く。" + CAREFULLY), 0);
+        if (n > 0) readOnly.putAll(writing(n == 1));
         return readOnly;
+    }
+
+    private static final String FREELY = "データの変更は確認なし、危険な変更と表定義の変更は毎回確認";
+    private static final String CAREFULLY = "データの変更も確認（会話の間だけ許すこともできる）、危険な変更と表定義の変更は毎回確認";
+
+    private static Map<SqlKind, Permission> writing(boolean freely) {
+        return Map.of(SqlKind.CHANGE, freely ? Permission.ALLOW : Permission.ASK, SqlKind.RISKY_CHANGE, Permission.ASK, SqlKind.SCHEMA, Permission.ASK);
+    }
+
+    private Account writeAccount(DriverConfig driver, char[][] passwords) {
+        if (driver.profile().equals("sqlite")) return new Account("", SecretKind.NONE, List.of(), false);
+        t.print("書き込み用のアカウントを登録します。変えてよい表だけに権限を絞ったアカウントをすすめます。");
+        return account("書き込み用", passwords, 1);
+    }
+
+    /** 登録済みの接続先に、書き込み用のアカウントを足す。人が書いたコメントや上限を残すため、ファイルの一部だけを直す。 */
+    void write(String name) throws IOException, DbmcpException {
+        Entry e = store.connection(name);
+        Key key = key();
+        new Approvals(home).check(key, e);
+        ConnectionConfig c = e.config();
+        Path file = home.connectionConfig(name);
+        if (c.environment() == Environment.PRODUCTION)
+            throw new Stop("環境が本番なので、このコマンドでは書き込みを用意しません。\nそれでも書き込むなら、" + home.display(file)
+                    + " に [write] を足し、[permissions] を直してから、dbmcp connection approve " + name + " を実行してください");
+        char[][] passwords = new char[2][];
+        try {
+            Account write = c.write();
+            if (write == null) write = writeAccount(e.driver(), passwords);
+            else t.print("書き込み用のアカウントは登録済みです。権限だけを直します。");
+            int n = t.choose("書き込みの権限", List.of(FREELY, CAREFULLY, "今のまま変えない"), 0);
+            Map<SqlKind, Permission> permissions = new EnumMap<>(c.permissions());
+            if (n < 2) permissions.putAll(writing(n == 0));
+            ConnectionConfig wanted = new ConnectionConfig(name, c.environment(), c.driver(), c.url(), c.read(), write, permissions, c.limits(), c.ownLimits(), c.properties());
+            String before = Files.readString(file);
+            boolean kept = false;
+            SecureFiles.write(file, withWrite(before, c, wanted));
+            try {
+                Entry now;
+                try {
+                    now = store.connection(name);
+                } catch (DbmcpException x) {
+                    now = null;
+                }
+                if (now == null || !now.config().canonical(e.driver()).equals(wanted.canonical(e.driver())))
+                    throw new Stop("設定ファイルの書き方が変わっているので、自動では直せませんでした。何も変えていません。\n" + home.display(file) + " を手で直し、dbmcp connection approve " + name + " を実行してください");
+                List<String> changes = new Approvals(home).differences(key, now);
+                if (!changes.isEmpty()) {
+                    t.print("変わるところ:");
+                    changes.forEach(x -> t.print("  " + x));
+                    if (!t.confirm("この設定にしますか", true)) throw new Stop("やめました。何も変えていません");
+                }
+                if (!Approvals.fingerprint(store.connection(name)).equals(Approvals.fingerprint(now))) throw new Stop("確認の間に設定が変わりました。もう一度実行してください");
+                save(now, passwords);
+                kept = true;
+            } finally {
+                if (!kept) SecureFiles.write(file, before);
+            }
+        } finally {
+            for (char[] p : passwords) if (p != null) Arrays.fill(p, '\0');
+        }
+        t.print("登録しました。Claude Codeの再起動は要りません");
+        new Doctor(store, workerJar, t::print).check(name);
+    }
+
+    /** 直した結果が思った設定になったかは、呼ぶ側が読み直して確かめる。 */
+    static String withWrite(String text, ConnectionConfig before, ConnectionConfig wanted) {
+        List<String> lines = new ArrayList<>(text.lines().toList());
+        int header = -1;
+        for (int i = 0; i < lines.size(); i++) if (lines.get(i).matches("\\s*\\[\\s*permissions\\s*].*")) header = i;
+        if (header < 0) {
+            lines.add("");
+            lines.add("[permissions]                # allow / ask / deny");
+            header = lines.size() - 1;
+        }
+        for (SqlKind k : SqlKind.values()) {
+            String value = "\"" + wanted.permissions().get(k).key() + "\"";
+            if (wanted.permissions().get(k) == before.permissions().get(k)) continue;
+            boolean found = false;
+            for (int i = header + 1; i < lines.size() && !lines.get(i).stripLeading().startsWith("["); i++) {
+                if (!lines.get(i).matches("\\s*" + k.key + "\\s*=.*")) continue;
+                lines.set(i, lines.get(i).replaceFirst("=\\s*(\"[^\"]*\"|'[^']*')", "= " + value));
+                found = true;
+            }
+            if (!found) lines.add(header + 1, k.key + " = " + value);
+        }
+        if (before.write() == null) {
+            lines.add("");
+            lines.addAll(wanted.writeToml().lines().toList());
+        }
+        return String.join("\n", lines) + "\n";
     }
 
     private void offerUnverified(String name) throws IOException, DbmcpException {

@@ -35,6 +35,9 @@ final class H2Profile extends Profile {
         return m;
     }
 
+    /** 表定義の変更とTRUNCATEは、実行した時点で確定する。 */
+    @Override Change.Reversible reversible(Connection c) { return new Change.Reversible(true, false, false); }
+
     @Override String hint(SQLException e) {
         return ownFile && e.getErrorCode() == 90020 ? "。ほかのアプリがこのファイルを開いています。閉じるか、両方の接続URLに ;AUTO_SERVER=TRUE を付けてください" : "";
     }

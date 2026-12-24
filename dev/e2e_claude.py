@@ -8,7 +8,7 @@ def screen(): return tm('capture-pane', '-p')
 def keys(*ks):
     for k in ks: tm('send-keys', k); time.sleep(0.5)
 def say(t): tm('send-keys', '-l', t); time.sleep(0.5); keys('Enter')
-def log(): return [r for f in sorted(glob.glob(H + '/.dbmcp/logs/*/*.jsonl')) for l in open(f) if (r := json.loads(l)).get('connection') == 'dev-ask' and r.get('tool') == 'execute_sql_query']
+def log(): return [r for f in sorted(glob.glob(H + '/.dbmcp/logs/*/*.jsonl')) for l in open(f) if (r := json.loads(l)).get('connection') == 'dev-ask' and r.get('tool') in ('execute_sql_query', 'execute_sql_change') and 'phase' not in r]
 def until(f, what, sec=12):
     end = time.time() + sec
     while time.time() < end:
@@ -24,7 +24,7 @@ def prepare():
         text = open(c + 'dev-pg.toml').read().replace('"dev-pg"', '"dev-ask"').replace('read = "allow"', 'read = "ask"')
         open(c + 'dev-ask.toml', 'w').write(text)
         t = Tty([H + '/.dbmcp/bin/dbmcp', 'connection', 'approve', 'dev-ask'], env)
-        t.answer('承認しますか.*: ', 'y'); t.answer('画面には出ません）: ', 'ro-secret-pw'); assert t.finish() == 0, t.text
+        t.answer('承認しますか.*: ', 'y'); t.answer('画面には出ません）: ', 'ro-secret-pw'); t.answer('画面には出ません）: ', 'rw-secret-pw'); assert t.finish() == 0, t.text
     # 初回の案内を済ませたことにする。mcpServers は dbmcp setup が書いたものを、そのまま使う
     f = H + '/.claude.json'; j = json.load(open(f)); assert 'dbmcp' in j['mcpServers']
     j.update(hasCompletedOnboarding=True, theme='dark', customApiKeyResponses={'approved': ['sk-dummy'], 'rejected': []})
@@ -43,8 +43,8 @@ def answer(c):
         if '◯ 拒否' in screen(): break
     keys(*PICK[c], 'Enter')
     until(lambda: '❯ Accept' in screen(), 'Acceptに移らない'); keys('Enter')
-def go(expected, choice=None):
-    n = len(new()); say('go')
+def go(expected, choice=None, word='go'):
+    n = len(new()); say(word)
     if choice: answer(choice)
     until(lambda: len(new()) > n or (not choice and form()), '呼び出しが記録されない')
     assert choice or not form(), 'フォームが出てしまった\n' + screen()
@@ -58,6 +58,10 @@ try:
     print('セッション中は許可 → 次はフォームなし'); b = go('session'); assert a['claudeSessionId'] == b['claudeSessionId']
     print('/clear → またフォームが出る'); say('/clear'); time.sleep(3); c = go('session', 'session'); assert c['claudeSessionId'] != a['claudeSessionId']
     print('新しい会話でもフォームなし'); go('session')
+    print('変更 → フォームに件数が出る'); shown = []; look = form
+    form = lambda: look() and (shown.append(screen()) or True)
+    w = go('once', 'once', 'write'); assert w['committed'] and w['changedRows'] == 1, w
+    assert any('データを変えます。1行' in x for x in shown), shown[-1]; print(shown[-1])
     print('すべて成功')
 finally:
     tm('kill-server'); fake.terminate()

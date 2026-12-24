@@ -1,6 +1,7 @@
 package dbmcp.core.worker;
 
 import dbmcp.core.DbmcpException;
+import dbmcp.core.ErrorCode;
 import dbmcp.core.config.Approvals;
 import dbmcp.core.config.ConfigStore.Entry;
 import dbmcp.core.config.ConnectionConfig;
@@ -15,6 +16,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /** 接続先と用途ごとに、ドライバ用プロセスを1つずつ持つ。 */
 public final class WorkerPool implements AutoCloseable {
@@ -25,6 +29,7 @@ public final class WorkerPool implements AutoCloseable {
     private final Secrets secrets;
     private final Duration queueLimit;
     private final Map<String, Slot> slots = new HashMap<>();
+    private final Map<String, ReentrantLock> turns = new ConcurrentHashMap<>();
     private boolean closed;
 
     private static final class Slot {
@@ -49,9 +54,18 @@ public final class WorkerPool implements AutoCloseable {
             slot = slots.computeIfAbsent(e.name() + "/" + use.key(), k -> new Slot());
             slot.users++;
         }
+        // H2のファイルは、1つのプロセスからしか開けない。読み取りと書き込みを同時にしない。
+        ReentrantLock turn = e.driver().profile().equals("h2") ? turns.computeIfAbsent(e.name(), k -> new ReentrantLock(true)) : null;
+        boolean locked = false;
         try {
+            if (turn != null && !(locked = turn.tryLock(queueLimit.toMillis(), TimeUnit.MILLISECONDS)))
+                throw new DbmcpException(ErrorCode.BUSY, "順番が回ってきませんでした（" + queueLimit.toSeconds() + "秒）");
             return work.run(process(slot, e, use));
+        } catch (InterruptedException x) {
+            Thread.currentThread().interrupt();
+            throw new DbmcpException(ErrorCode.CANCELLED, "待っている間に止められました");
         } finally {
+            if (locked) turn.unlock();
             synchronized (slots) { slot.users--; }
         }
     }

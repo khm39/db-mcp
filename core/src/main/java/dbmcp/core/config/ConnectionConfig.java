@@ -106,13 +106,19 @@ public record ConnectionConfig(String name, Environment environment, String driv
         b.append("url = ").append(Toml.quote(url)).append("\n\n[read]\n");
         account(b, read);
         b.append("allow_unverified = ").append(read.allowUnverified).append("    # true にすると、書き込めないと確かめられなくても確認なしで読む\n");
-        if (write != null) account(b.append("\n[write]\n"), write);
+        if (write != null) b.append('\n').append(writeToml());
         b.append("\n[permissions]                # allow / ask / deny\n");
         permissions.forEach((k, v) -> b.append(k.key).append(" = ").append(Toml.quote(v.key())).append('\n'));
         if (!properties.isEmpty()) {
             b.append("\n[properties]\n");
             properties.forEach((k, v) -> b.append(Toml.quote(k)).append(" = ").append(Toml.quote(v)).append('\n'));
         }
+        return b.toString();
+    }
+
+    public String writeToml() {
+        StringBuilder b = new StringBuilder("[write]\n");
+        account(b, write);
         return b.toString();
     }
 

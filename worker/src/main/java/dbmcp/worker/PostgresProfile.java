@@ -1,10 +1,12 @@
 package dbmcp.worker;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -58,6 +60,61 @@ final class PostgresProfile extends Profile {
         one(c, "SELECT pg_catalog.set_config('standard_conforming_strings', 'on', false)");
         // SHOWではなくSELECTで確かめる。SELECTの後は SET TRANSACTION READ WRITE が拒否される。
         if (!"on".equals(one(c, "SELECT pg_catalog.current_setting('transaction_read_only')"))) throw notReadOnly();
+    }
+
+    @Override void beginWrite(Connection c) throws SQLException {
+        one(c, "SELECT pg_catalog.set_config('standard_conforming_strings', 'on', false)");
+    }
+
+    @Override Change.Reversible reversible(Connection c) { return new Change.Reversible(true, true, true); }
+
+    @Override long touchedRows(Connection c) throws SQLException {
+        String n = one(c, "SELECT COALESCE(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint FROM pg_catalog.pg_stat_xact_user_tables"
+                + " WHERE pg_catalog.current_setting('track_counts') = 'on' HAVING pg_catalog.current_setting('track_counts') = 'on'");
+        return n == null ? -1 : Long.parseLong(n);
+    }
+
+    @Override void checkConstraints(Connection c) throws SQLException {
+        try (Statement s = c.createStatement()) {
+            s.execute("SET CONSTRAINTS ALL IMMEDIATE");
+        }
+    }
+
+    /** ドライバは RETURNING * で表の全部の列を返すので、自動で付いた列だけを残す。 */
+    @Override Map<String, Object> generatedKeys(Connection c, PreparedStatement s, long count) throws SQLException {
+        List<Map<String, Object>> columns = new ArrayList<>();
+        List<List<Object>> rows = new ArrayList<>();
+        try (ResultSet r = s.getGeneratedKeys()) {
+            var meta = r.getMetaData();
+            List<Integer> auto = new ArrayList<>();
+            for (int i = 1; i <= meta.getColumnCount(); i++) {
+                if (!meta.isAutoIncrement(i)) continue;
+                auto.add(i);
+                Map<String, Object> column = new LinkedHashMap<>();
+                column.put("name", meta.getColumnLabel(i));
+                column.put("type", meta.getColumnTypeName(i));
+                columns.add(column);
+            }
+            while (!auto.isEmpty() && rows.size() < 1000 && r.next()) {
+                List<Object> row = new ArrayList<>();
+                for (int i : auto) row.add(Values.number(r.getString(i)));
+                rows.add(row);
+            }
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("columns", columns);
+        m.put("rows", rows);
+        return m;
+    }
+
+    /** superuserなどは、データの変更に見えるSQLの中から、サーバーのファイルやコマンドにも触れる。 */
+    @Override List<String> checkWriteAccount(Connection c) throws SQLException {
+        List<String> r = new ArrayList<>();
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery(ME + "SELECT rolname FROM me WHERE rolsuper OR rolname IN"
+                + " ('pg_read_server_files', 'pg_write_server_files', 'pg_execute_server_program') ORDER BY 1 LIMIT 3")) {
+            while (rs.next()) r.add("DBの外のファイルにも触れる強い権限があります: " + rs.getString(1));
+        }
+        return r;
     }
 
     @Override boolean verifiesReadOnly() { return true; }

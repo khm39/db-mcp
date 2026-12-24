@@ -73,6 +73,8 @@ final class Session {
                 case "prepare" -> prepare(request);
                 case "metadata" -> metadata(request);
                 case "check" -> check();
+                case "change" -> change(request);
+                case "checkWrite" -> checkWrite();
                 case "writeTest" -> writeTest(request);
                 default -> throw new Failure("DRIVER_FAILED", "知らない依頼です: " + request.get("type"));
             };
@@ -129,11 +131,9 @@ final class Session {
             properties.setProperty("password", p);
         }
         // [properties] での上書きより後に置く。
-        if (!"write".equals(m.get("use"))) {
-            Map<String, String> fixed = profile.readOnlyProperties();
-            properties.stringPropertyNames().stream().filter(k -> fixed.keySet().stream().anyMatch(k::equalsIgnoreCase)).forEach(properties::remove);
-            properties.putAll(fixed);
-        }
+        Map<String, String> fixed = "write".equals(m.get("use")) ? profile.writeProperties() : profile.readOnlyProperties();
+        properties.stringPropertyNames().stream().filter(k -> fixed.keySet().stream().anyMatch(k::equalsIgnoreCase)).forEach(properties::remove);
+        properties.putAll(fixed);
         try {
             if (!driver.acceptsURL(url)) throw new Failure("CONNECTION_FAILED", "このドライバでは使えない接続URLです");
         } catch (SQLException e) {
@@ -169,16 +169,7 @@ final class Session {
         } catch (SQLException e) {
             throw sqlFailure(e);
         } finally {
-            try {
-                if (!c.getAutoCommit()) c.rollback();
-            } catch (SQLException | RuntimeException ignored) {
-                // 接続が切れていれば、DBの側で取り消される。
-            }
-            try {
-                c.close();
-            } catch (SQLException | RuntimeException ignored) {
-                // 閉じられなくても、結果は変わらない。
-            }
+            closeQuietly(c);
         }
     }
 
@@ -195,7 +186,15 @@ final class Session {
         }
     }
 
-    private void running(Statement s) throws Failure {
+    /** 確定を始めたら、取り消しの頼みはもう受けない。 */
+    void beforeCommit() throws Failure {
+        synchronized (lock) {
+            checkCancelled();
+            currentStatement = null;
+        }
+    }
+
+    void running(Statement s) throws Failure {
         synchronized (lock) { currentStatement = s; }
         checkCancelled();
     }
@@ -263,6 +262,47 @@ final class Session {
             r.putAll(profile.checkAccount(c));
             return r;
         });
+    }
+
+    private Map<String, Object> change(Map<String, Object> m) throws Failure {
+        Connection c = open(Map.of());
+        try {
+            return new Change(this, profile, c, m).run();
+        } catch (SQLException e) {
+            throw sqlFailure(e);
+        } finally {
+            closeQuietly(c);
+        }
+    }
+
+    /** 書き込み用アカウントでつなぎ、何を取り消せるかを調べる。何も変えない。 */
+    private Map<String, Object> checkWrite() throws Failure {
+        Connection c = open(Map.of());
+        try {
+            c.setAutoCommit(false);
+            profile.beginWrite(c);
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("reversible", profile.reversible(c).toMessage());
+            r.put("findings", profile.checkWriteAccount(c));
+            return r;
+        } catch (SQLException e) {
+            throw sqlFailure(e);
+        } finally {
+            closeQuietly(c);
+        }
+    }
+
+    private static void closeQuietly(Connection c) {
+        try {
+            if (!c.getAutoCommit()) c.rollback();
+        } catch (SQLException | RuntimeException ignored) {
+            // 接続が切れていれば、DBの側で取り消される。
+        }
+        try {
+            c.close();
+        } catch (SQLException | RuntimeException ignored) {
+            // 閉じられなくても、結果は変わらない。
+        }
     }
 
     /** doctor --write-test だけが使う。使い捨ての表のほかには触れない。 */

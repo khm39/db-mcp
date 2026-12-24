@@ -17,20 +17,31 @@ public final class SqlClassifier {
     static final List<String> NOT_READ = List.of("INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "CREATE", "ALTER", "DROP", "TRUNCATE", "CALL");
     private static final Set<String> READ_STARTS = Set.of("SELECT", "WITH", "VALUES", "TABLE", "SHOW", "DESCRIBE", "DESC", "EXPLAIN");
     /** アカウントやサーバーの設定に触れるもの。 */
-    private static final Set<String> SERVER_OBJECTS = Set.of("USER", "ROLE", "GROUP", "LOGIN", "SYSTEM", "INSTANCE", "SERVER", "SUBSCRIPTION", "PUBLICATION", "EXTENSION");
+    private static final Set<String> SERVER_OBJECTS = Set.of("USER", "ROLE", "GROUP", "LOGIN", "SYSTEM", "INSTANCE", "SERVER", "SUBSCRIPTION", "PUBLICATION", "EXTENSION",
+            "DEFAULT", "OWNED", "ALL"); // ALTER DEFAULT PRIVILEGES、DROP OWNED BY、DROP ALL OBJECTS
 
     /** H2の管理者が、SELECTの中からファイルを読み書きしたり、ほかのDBにつないだりできる関数。最後は、文字の番号で名前を書く形。 */
     private static final java.util.regex.Pattern H2_OUTSIDE = java.util.regex.Pattern.compile("(?i)FILE_WRITE|FILE_READ|CSVWRITE|CSVREAD|LINK_SCHEMA|U&\"");
 
+    private static final Set<String> H2_CODE = Set.of("ALIAS", "TRIGGER", "AGGREGATE", "LINKED");
+
     private SqlClassifier() {}
 
-    private record Outcome(Set<SqlKind> kinds, ErrorCode error, String reason) {
-        static Outcome of(SqlKind first, SqlKind... rest) { return new Outcome(EnumSet.of(first, rest), null, null); }
-        static Outcome refuse(String reason) { return new Outcome(Set.of(), ErrorCode.UNCLASSIFIED, reason); }
-        boolean sameAs(Outcome o) { return error == o.error && kinds.equals(o.kinds); }
+    /**
+     * SQLの種類と、変更のときに要ること。
+     * code は、H2ならJavaのコードを動かす定義。single は、変更が1つだけで、DBの返す件数がそのまま変わった件数になるもの。
+     * returning は RETURNING で行を返すもの。values は、値を並べて行を足すだけの INSERT。
+     */
+    public record Statement(Set<SqlKind> kinds, boolean truncate, boolean code, boolean single, boolean returning, boolean values) {}
+
+    private record Outcome(Statement statement, ErrorCode error, String reason) {
+        static Outcome refuse(String reason) { return new Outcome(null, ErrorCode.UNCLASSIFIED, reason); }
+        boolean sameAs(Outcome o) { return error == o.error && java.util.Objects.equals(statement, o.statement); }
     }
 
-    public static Set<SqlKind> classify(String sql, Dialect dialect) throws DbmcpException {
+    public static Set<SqlKind> classify(String sql, Dialect dialect) throws DbmcpException { return read(sql, dialect).kinds; }
+
+    public static Statement read(String sql, Dialect dialect) throws DbmcpException {
         Outcome first = null;
         for (Reading reading : dialect.readings(sql)) {
             Outcome o = outcome(sql, reading);
@@ -46,7 +57,10 @@ public final class SqlClassifier {
         if (dialect == Dialect.SQLITE && first.error == ErrorCode.UNCLASSIFIED && sql.strip().toUpperCase(java.util.Locale.ROOT).startsWith("PRAGMA"))
             throw new DbmcpException(ErrorCode.UNCLASSIFIED, "PRAGMA は扱いません。SELECT * FROM pragma_table_info('表の名前') の形なら読めます");
         if (first.error != null) throw new DbmcpException(first.error, first.reason);
-        return first.kinds;
+        // H2は、これらの文の中のJavaのコードを、つないだプロセスの中で動かす。
+        if (dialect == Dialect.H2 && first.statement.code)
+            throw new DbmcpException(ErrorCode.UNCLASSIFIED, "Javaのコードを動かす文や、ほかのDBにつなぐ文（CREATE ALIAS、CREATE TRIGGER、CREATE LINKED TABLEなど）は扱いません");
+        return first.statement;
     }
 
     private static Outcome outcome(String sql, Reading reading) {
@@ -58,20 +72,51 @@ public final class SqlClassifier {
         }
         if (!t.isEmpty() && t.getLast().symbol(';')) t = t.subList(0, t.size() - 1);
         if (t.stream().anyMatch(x -> x.symbol(';')))
-            return new Outcome(Set.of(), ErrorCode.MULTIPLE_STATEMENTS, "SQLが2文以上あります");
+            return new Outcome(null, ErrorCode.MULTIPLE_STATEMENTS, "SQLが2文以上あります");
         int start = 0;
         while (start < t.size() && t.get(start).symbol('(')) start++;
         if (start == t.size() || t.get(start).type() != Type.WORD) return Outcome.refuse("SQLの始まりを読めません");
         String first = t.get(start).text();
         String second = start + 1 < t.size() ? t.get(start + 1).text() : "";
         return switch (first) {
-            case "INSERT", "REPLACE", "MERGE" -> Outcome.of(SqlKind.CHANGE);
-            case "UPDATE", "DELETE", "WITH" -> withChanges(t, first);
-            case "TRUNCATE" -> Outcome.of(SqlKind.RISKY_CHANGE);
+            // 同じ番号の行を、件数に数えずに消すことがある。
+            case "REPLACE" -> outcome(t, start, SqlKind.RISKY_CHANGE);
+            case "INSERT" -> outcome(t, start, second.equals("OR") && start + 2 < t.size() && t.get(start + 2).is("REPLACE") ? SqlKind.RISKY_CHANGE : SqlKind.CHANGE);
+            case "MERGE" -> outcome(t, start, SqlKind.CHANGE);
+            case "UPDATE", "DELETE", "WITH" -> withChanges(t, start, first);
+            case "TRUNCATE" -> outcome(t, start, SqlKind.RISKY_CHANGE);
             case "CREATE", "ALTER", "DROP" -> SERVER_OBJECTS.contains(second)
-                    ? Outcome.refuse("アカウントやサーバーの設定を変える文は扱いません") : Outcome.of(SqlKind.SCHEMA);
+                    ? Outcome.refuse("アカウントやサーバーの設定を変える文は扱いません") : outcome(t, start, SqlKind.SCHEMA);
             default -> READ_STARTS.contains(first) ? read(t, start, first) : Outcome.refuse("扱わない文です: " + first);
         };
+    }
+
+    private static Outcome outcome(List<Token> t, int start, SqlKind kind) { return outcome(t, start, EnumSet.of(kind)); }
+
+    private static Outcome outcome(List<Token> t, int start, Set<SqlKind> kinds) {
+        // 読み取りでは、ほかの項目を使わない。方言による読み方の小さな違いで断らないように、そろえる。
+        if (kinds.equals(Set.of(SqlKind.READ))) return new Outcome(new Statement(kinds, false, false, false, false, false), null, null);
+        String first = t.get(start).text();
+        boolean code = kinds.contains(SqlKind.SCHEMA) && t.subList(start, Math.min(start + 6, t.size())).stream().anyMatch(x -> x.type() == Type.WORD && H2_CODE.contains(x.text()));
+        int changes = 0;
+        boolean top = true;
+        for (int i = 0; i < t.size(); i++) {
+            Token x = t.get(i);
+            boolean verb = x.is("INSERT") || x.is("UPDATE") || x.is("DELETE") || x.is("MERGE") || i == start && x.is("REPLACE");
+            if (!verb || partOfAnother(t, i)) continue;
+            changes++;
+            top &= x.depth() == t.get(start).depth();
+        }
+        boolean insert = first.equals("INSERT");
+        return new Outcome(new Statement(kinds, first.equals("TRUNCATE"), code, changes == 1 && top, has(t, "RETURNING"),
+                insert && has(t, "VALUES") && !has(t, "SELECT") && !has(t, "TABLE") && !has(t, "WITH")), null, null);
+    }
+
+    private static boolean has(List<Token> t, String word) { return t.stream().anyMatch(x -> x.is(word)); }
+
+    /** ON CONFLICT DO UPDATE、MERGE の THEN DELETE、FOR UPDATE は、別の文の一部。 */
+    private static boolean partOfAnother(List<Token> t, int i) {
+        return i > 0 && Set.of("DO", "KEY", "THEN", "FOR").contains(t.get(i - 1).text());
     }
 
     private static Outcome read(List<Token> t, int start, String first) {
@@ -84,23 +129,21 @@ public final class SqlClassifier {
             if (first.startsWith("EXPLAIN") || first.startsWith("DESC"))
                 if (x.is("ANALYZE") || x.is("ANALYSE")) return Outcome.refuse("EXPLAIN ANALYZE は文を実際に実行するので使えません。ANALYZE を外してください");
         }
-        return Outcome.of(SqlKind.READ);
+        return outcome(t, start, SqlKind.READ);
     }
 
     /** UPDATEとDELETE、WITHで始まる文。中の変更をすべて数える。 */
-    private static Outcome withChanges(List<Token> t, String first) {
+    private static Outcome withChanges(List<Token> t, int start, String first) {
         Set<SqlKind> kinds = EnumSet.noneOf(SqlKind.class);
         for (int i = 0; i < t.size(); i++) {
             Token x = t.get(i);
             if (x.type() != Type.WORD || !NOT_READ.contains(x.text())) continue;
             switch (x.text()) {
-                case "INSERT", "MERGE" -> kinds.add(SqlKind.CHANGE);
+                case "INSERT", "MERGE" -> kinds.add(i + 2 < t.size() && t.get(i + 1).is("OR") && t.get(i + 2).is("REPLACE") ? SqlKind.RISKY_CHANGE : SqlKind.CHANGE);
                 case "UPDATE", "DELETE" -> {
-                    // ON CONFLICT DO UPDATE や MERGE の THEN DELETE は、その文の一部。
-                    String before = i == 0 ? "" : t.get(i - 1).text();
-                    boolean part = before.equals("DO") || before.equals("KEY") || before.equals("THEN");
-                    if (before.equals("FOR")) return Outcome.refuse("行をロックする FOR UPDATE は扱いません");
-                    kinds.add(part || hasWhere(t, i) ? SqlKind.CHANGE : SqlKind.RISKY_CHANGE);
+                    if (i > 0 && t.get(i - 1).is("FOR")) return Outcome.refuse("行をロックする FOR UPDATE は扱いません");
+                    boolean replaces = i + 2 < t.size() && t.get(i + 1).is("OR") && t.get(i + 2).is("REPLACE");
+                    kinds.add(partOfAnother(t, i) || hasWhere(t, i) && !replaces ? SqlKind.CHANGE : SqlKind.RISKY_CHANGE);
                 }
                 case "INTO" -> {
                     if (i == 0 || !(t.get(i - 1).is("INSERT") || t.get(i - 1).is("MERGE") || t.get(i - 1).is("IGNORE")))
@@ -111,8 +154,8 @@ public final class SqlClassifier {
                 }
             }
         }
-        if (kinds.isEmpty()) return first.equals("WITH") ? Outcome.of(SqlKind.READ) : Outcome.refuse("種類が分かりません");
-        return new Outcome(kinds, null, null);
+        if (kinds.isEmpty()) return first.equals("WITH") ? outcome(t, start, SqlKind.READ) : Outcome.refuse("種類が分かりません");
+        return outcome(t, start, kinds);
     }
 
     /** 同じかっこの中で、後ろに WHERE があるか。 */

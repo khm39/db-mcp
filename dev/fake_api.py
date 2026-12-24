@@ -9,14 +9,14 @@ class H(http.server.BaseHTTPRequestHandler):
         d=json.loads(s.rfile.read(int(s.headers.get('content-length',0))) or b'{}')
         if 'count_tokens' in s.path or 'messages' not in s.path:
             b=b'{"input_tokens":10}';s.send_response(200);s.send_header('content-type','application/json');s.send_header('content-length',str(len(b)));s.end_headers();s.wfile.write(b);return
-        tools=[t.get('name','') for t in d.get('tools',[])];n=[t for t in tools if t.endswith('execute_sql_query')];sy=[t for t in tools if 'sync' in t]
+        tools=[t.get('name','') for t in d.get('tools',[])];q=[t for t in tools if t.endswith('execute_sql_query')];w=[t for t in tools if t.endswith('execute_sql_change')];sy=[t for t in tools if 'sync' in t]
         res=[c for m in d['messages'] if isinstance(m['content'],list) for c in m['content'] if c.get('type')=='tool_result']
-        open(os.environ['FLOG'],'a').write(json.dumps({'tools':n,'ntools':len(tools),'sync_visible':sy,'model':d.get('model'),'res':res},ensure_ascii=False)+'\n')
+        open(os.environ['FLOG'],'a').write(json.dumps({'tools':q+w,'ntools':len(tools),'sync_visible':sy,'model':d.get('model'),'res':res},ensure_ascii=False)+'\n')
         # Claude Codeは利用者の文の後ろに別の文を足すことがある。最後の「go」がツールの結果より後かどうかで決める
         flat=[c if isinstance(c,dict) else {'type':'text','text':c} for m in d['messages'] for c in (m['content'] if isinstance(m['content'],list) else [m['content']])]
-        go=max([i for i,c in enumerate(flat) if c.get('type')=='text' and c['text'].strip()=='go'],default=-1)
+        go=max([i for i,c in enumerate(flat) if c.get('type')=='text' and c['text'].strip() in ('go','write')],default=-1);write=go>=0 and flat[go]['text'].strip()=='write';n=w if write else q
         done=max([i for i,c in enumerate(flat) if c.get('type')=='tool_result'],default=-1)
-        if n and go>done: blk={'type':'tool_use','id':'toolu_'+uuid.uuid4().hex[:8],'name':n[0],'input':{}};delta={'type':'input_json_delta','partial_json':'{"connectionId":"dev-ask","queryText":"SELECT count(*) FROM orders"}'};stop='tool_use'
+        if n and go>done: blk={'type':'tool_use','id':'toolu_'+uuid.uuid4().hex[:8],'name':n[0],'input':{}};delta={'type':'input_json_delta','partial_json':json.dumps({"connectionId":"dev-ask","queryText":"UPDATE orders SET status = 'claude' WHERE id = 2","expectedRowCount":1,"reason":"通しの試験"} if write else {"connectionId":"dev-ask","queryText":"SELECT count(*) FROM orders"})};stop='tool_use'
         else:
             txt='RESULT: '+json.dumps(res[-1]['content'],ensure_ascii=False)[:300] if res else 'no tool'
             blk={'type':'text','text':''};delta={'type':'text_delta','text':txt};stop='end_turn'

@@ -43,7 +43,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public final class Service implements AutoCloseable {
     /** 権限の検査をやり直すまでの時間。DBの側で権限が変わることがあるため。 */
     private static final Duration RECHECK = Duration.ofMinutes(30);
-    private static final int MAX_SQL = 200_000;
+    static final int MAX_SQL = 200_000;
 
     private final ConfigStore store;
     private final Home home;
@@ -52,10 +52,12 @@ public final class Service implements AutoCloseable {
     private final ActivityLog log;
     private final Clock clock;
     private final Results results;
-    private final Runs runs = new Runs();
+    final Runs runs = new Runs();
+    private final Changes changes = new Changes(this);
     public final Sessions sessions;
     private final ReentrantLock form = new ReentrantLock(true);
     private final Map<String, Verified> verified = new HashMap<>();
+    private final Map<String, Verified> writeChecks = new HashMap<>();
 
     private record Verified(String fingerprint, Map<String, Object> check, Instant at) {}
 
@@ -100,6 +102,7 @@ public final class Service implements AutoCloseable {
                 c.permissions().forEach((k, v) -> p.put(k.key, v.key()));
                 m.put("permissions", p);
                 m.put("readAccount", accountState(e));
+                m.put("canWrite", c.write() != null && c.permissions().entrySet().stream().anyMatch(x -> x.getKey() != SqlKind.READ && x.getValue() != Permission.DENY));
                 try {
                     if (e.driver() == null || !e.driver().installed(home))
                         problem = describe(new DbmcpException(ErrorCode.DRIVER_NOT_INSTALLED, "ドライバ " + c.driver() + " がありません", "dbmcp driver install " + c.driver()));
@@ -190,6 +193,20 @@ public final class Service implements AutoCloseable {
         });
     }
 
+    /** 実行して取り消し、件数だけを返す。 */
+    public Map<String, Object> previewChange(Caller caller, String connectionId, String sql, List<List<Object>> parameterSets) throws DbmcpException {
+        return logged(caller, connectionId, sql, record -> changes.preview(caller, connectionId, new Changes.Request(sql, parameterSets, null, null), record));
+    }
+
+    /** 変更を実行する。expectedRows は、変わるはずの行数の合計。 */
+    public Map<String, Object> change(Caller caller, String connectionId, String sql, List<List<Object>> parameterSets, String reason, Integer expectedRows)
+            throws DbmcpException {
+        return logged(caller, connectionId, sql, record -> {
+            record.put("reason", reason);
+            return changes.execute(caller, connectionId, new Changes.Request(sql, parameterSets, reason, expectedRows), record);
+        });
+    }
+
     public Map<String, Object> fetch(Caller caller, String resultSetId, int offset) throws DbmcpException {
         return logged(caller, null, null, record -> {
             Results.Held h = results.find(resultSetId);
@@ -258,8 +275,12 @@ public final class Service implements AutoCloseable {
 
     private Map<String, Object> read(Entry e, Map<String, Object> request, WorkerProcess.Listener listener) throws DbmcpException {
         Duration timeout = Duration.ofSeconds(e.config().limits().timeoutSeconds());
+        return call(e, Use.READ, w -> w.call(request, timeout, listener));
+    }
+
+    Map<String, Object> call(Entry e, Use use, WorkerPool.Work<Map<String, Object>> work) throws DbmcpException {
         try {
-            return pool.use(e, Use.READ, w -> w.call(request, timeout, listener));
+            return pool.use(e, use, work);
         } catch (DbmcpException x) {
             if (x.command != null) throw x;
             if (x.code == ErrorCode.CONNECTION_FAILED) throw x.withCommand("dbmcp doctor " + e.name());
@@ -298,7 +319,13 @@ public final class Service implements AutoCloseable {
         return e;
     }
 
-    private static DbmcpException denied(Entry e, SqlKind kind) {
+    Entry entry(String connectionId) throws DbmcpException { return store.connection(connectionId); }
+
+    void checkApproved(Entry e) throws DbmcpException { approvals.check(key(), e); }
+
+    Approvals.WriteTest writeTest(Entry e) throws DbmcpException { return approvals.writeTest(key(), e); }
+
+    static DbmcpException denied(Entry e, SqlKind kind) {
         return new DbmcpException(ErrorCode.NOT_PERMITTED, "接続先 " + e.name() + " では「" + kind.label + "」が禁止されています");
     }
 
@@ -319,42 +346,54 @@ public final class Service implements AutoCloseable {
             return;
         }
         String fingerprint = Approvals.fingerprint(e);
-        if (sessions.granted(caller.session, e.name(), SqlKind.READ, fingerprint)) {
+        if (granted(caller, e, Set.of(SqlKind.READ), fingerprint)) {
             record.put("decision", "session");
             return;
         }
-        if (!caller.approver.available()) {
-            record.put("decision", "unavailable");
-            throw new DbmcpException(ErrorCode.APPROVAL_UNAVAILABLE, "この操作には利用者の確認が要りますが、確認のフォームを出せません");
-        }
+        requireForm(caller, record);
         // 間違ったSQLのために人を呼ばない。
         if (sql != null && canPrepare(e)) read(e, Map.of("type", "prepare", "sql", sql), null);
-        ask(caller, e, record, fingerprint, lowered, action, sql, parameters);
+        ask(caller, e, record, new Question(Set.of(SqlKind.READ), "読み取りを実行します" + (lowered ? "（書き込めないアカウントとは未確認）" : ""), sql == null ? action : sql, sql,
+                parameters == null ? List.of() : List.of(parameters), null), fingerprint);
     }
 
-    private void ask(Caller caller, Entry e, Map<String, Object> record, String fingerprint, boolean lowered, String action, String sql, List<Object> parameters)
-            throws DbmcpException {
+    /** この会話で、すべての種類が許可済みか。危険な変更と表定義の変更は、いつも確認する。 */
+    boolean granted(Caller caller, Entry e, Set<SqlKind> kinds, String fingerprint) {
+        return kinds.stream().allMatch(k -> sessionable(k) && sessions.granted(caller.session, e.name(), k, fingerprint));
+    }
+
+    private static boolean sessionable(SqlKind k) { return k == SqlKind.READ || k == SqlKind.CHANGE; }
+
+    void requireForm(Caller caller, Map<String, Object> record) throws DbmcpException {
+        if (caller.approver.available()) return;
+        record.put("decision", "unavailable");
+        throw new DbmcpException(ErrorCode.APPROVAL_UNAVAILABLE, "この操作には利用者の確認が要りますが、確認のフォームを出せません");
+    }
+
+    /** 人への確認。what は何をするか、line はフォームに出す1行、sql は全文を見せるSQL（なければ null）。 */
+    record Question(Set<SqlKind> kinds, String what, String line, String sql, List<List<Object>> parameterSets, String reason) {}
+
+    void ask(Caller caller, Entry e, Map<String, Object> record, Question q, String fingerprint) throws DbmcpException {
         Path full = null;
         form.lock();
         try {
             // 待っている間に、前の答えで許可されたかもしれない。
-            if (sessions.granted(caller.session, e.name(), SqlKind.READ, fingerprint)) {
+            if (granted(caller, e, q.kinds, fingerprint)) {
                 record.put("decision", "session");
                 return;
             }
-            StringBuilder message = new StringBuilder(e.name()).append("（").append(e.config().environment().label).append("）で読み取りを実行します");
-            if (lowered) message.append("（書き込めないアカウントとは未確認）");
-            message.append('\n').append(Text.oneLine(sql == null ? action : sql, 74));
-            if (sql != null) {
-                full = savePending(e, sql, parameters);
+            StringBuilder message = new StringBuilder(e.name()).append("（").append(e.config().environment().label).append("）で").append(q.what);
+            message.append('\n').append(Text.oneLine(q.line, 74));
+            if (q.sql != null) {
+                full = savePending(e, q);
                 message.append("\nSQLの全文: ").append(home.display(full));
             }
-            Approver.Answer answer = caller.approver.ask(message.toString(), caller.session != null);
+            Approver.Answer answer = caller.approver.ask(message.toString(), caller.session != null && q.kinds.stream().allMatch(Service::sessionable));
             switch (answer) {
                 case ONCE -> record.put("decision", "once");
                 case SESSION -> {
                     record.put("decision", "session");
-                    if (caller.session != null) sessions.grant(caller.session, e.name(), SqlKind.READ, fingerprint);
+                    if (caller.session != null) q.kinds.forEach(k -> sessions.grant(caller.session, e.name(), k, fingerprint));
                 }
                 case DENIED -> {
                     record.put("decision", "declined");
@@ -382,12 +421,14 @@ public final class Service implements AutoCloseable {
             throw new DbmcpException(ErrorCode.CONFIG_CHANGED, "確認の間に、接続先の設定が変わりました。もう一度実行してください", "dbmcp connection approve " + e.name());
     }
 
-    private Path savePending(Entry e, String sql, List<Object> parameters) throws IOException {
+    private Path savePending(Entry e, Question q) throws IOException {
         String name = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".sql";
         Path p = home.pending().resolve(name);
         StringBuilder b = new StringBuilder("-- 接続先: ").append(e.name()).append('\n');
-        if (parameters != null && !parameters.isEmpty()) b.append("-- パラメータ: ").append(Frames.JSON.writeValueAsString(parameters)).append('\n');
-        SecureFiles.write(p, b.append(sql).append('\n').toString());
+        if (q.reason != null) b.append("-- 理由: ").append(q.reason.replaceAll("\\s+", " ")).append('\n');
+        for (List<Object> set : q.parameterSets)
+            if (!set.isEmpty()) b.append("-- パラメータ: ").append(Frames.JSON.writeValueAsString(set)).append('\n');
+        SecureFiles.write(p, b.append(q.sql).append('\n').toString());
         return p;
     }
 
@@ -438,13 +479,41 @@ public final class Service implements AutoCloseable {
         return check;
     }
 
+    /** 書き込み用アカウントで、何を取り消せるか。 */
+    Map<String, Object> writeCheck(Entry e) throws DbmcpException {
+        String fingerprint = Approvals.fingerprint(e);
+        synchronized (writeChecks) {
+            Verified v = writeChecks.get(e.name());
+            if (v != null && v.fingerprint.equals(fingerprint) && clock.instant().isBefore(v.at.plus(RECHECK))) return v.check;
+        }
+        Map<String, Object> check = call(e, Use.WRITE, w -> w.call(Map.of("type", "checkWrite"), Duration.ofSeconds(e.config().limits().timeoutSeconds()), null));
+        synchronized (writeChecks) { writeChecks.put(e.name(), new Verified(fingerprint, check, clock.instant())); }
+        return check;
+    }
+
+    void forgetWriteCheck(Entry e) {
+        synchronized (writeChecks) { writeChecks.remove(e.name()); }
+    }
+
     // ---- 記録と整形 ----
+
+    /** 変更の前に書く記録。書けなければ、変更しない。 */
+    void recordBefore(Map<String, Object> record) throws DbmcpException {
+        Map<String, Object> m = new LinkedHashMap<>(record);
+        m.put("phase", "before");
+        try {
+            log.write(m);
+        } catch (IOException | RuntimeException x) {
+            throw new DbmcpException(ErrorCode.INTERNAL_ERROR, "記録を書けないので、変更を実行していません: " + x.getMessage());
+        }
+    }
 
     private interface Action { Map<String, Object> run(Map<String, Object> record) throws DbmcpException; }
 
     private Map<String, Object> logged(Caller caller, String connection, String sql, Action action) throws DbmcpException {
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("time", OffsetDateTime.now().truncatedTo(ChronoUnit.MILLIS).toString());
+        record.put("callId", java.util.UUID.randomUUID().toString());
         record.put("claudeSessionId", caller.session);
         record.put("tool", caller.tool);
         record.put("connection", connection);

@@ -73,10 +73,10 @@ init = wait(start('initialize', {'protocolVersion': '2025-11-25', 'capabilities'
 print('起動 %.1f秒' % (time.time() - began), init['serverInfo'], init['protocolVersion'])
 send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
 tools = wait(start('tools/list', {}))['tools']
-assert len(tools) == 13
+assert len(tools) == 15
 for t in tools:
     if t['name'] != 'sync_session':
-        assert t['annotations']['readOnlyHint'] is True and len(t['description']) > 60 and len('mcp__dbmcp__' + t['name']) <= 128, t
+        assert t['annotations']['readOnlyHint'] is (not t['name'].endswith('_change')) and t['annotations']['destructiveHint'] is (t['name'] == 'execute_sql_change') and len(t['description']) > 60 and len('mcp__dbmcp__' + t['name']) <= 128, t
 print('ツールの一覧', len(json.dumps(tools, ensure_ascii=False)), '文字')
 
 c = ok('list_database_connections', {})['connections']
@@ -113,10 +113,43 @@ q = [x for x in ok('list_recent_sql_queries', {'connectionId': 'dev-pg'})['queri
 assert ok('cancel_sql_query', {'sessionId': q[0]['sessionId']})['stopped']
 assert wait(slow)['content'][0]['text'].startswith('CANCELLED')
 assert not forms
+
+# 変更。SQLiteとH2は確認なし、PostgreSQLは確認あり
+can = {x['connectionId']: x['canWrite'] for x in c}
+assert can['dev-sqlite'] and can['dev-h2'] and can['dev-h2server'] and can['dev-pg'] and not can['dev-my'] and not can['prod'], can
+for name, table, column in (('dev-sqlite', 'orders', 'memo'), ('dev-h2', 't', 'name'), ('dev-h2server', 't', 'name')):
+    up = {'connectionId': name, 'queryText': 'UPDATE %s SET %s = ? WHERE id = ?' % (table, column), 'queryParameters': ['変えた', 1]}
+    look = {'connectionId': name, 'queryText': 'SELECT %s FROM %s WHERE id = 1' % (column, table)}
+    before = ok('execute_sql_query', look)['rows']
+    v = ok('preview_sql_change', up)
+    assert v['changedRowCount'] == 1 and v['committed'] is False and ok('execute_sql_query', look)['rows'] == before
+    print(bad('execute_sql_change', {**up, 'expectedRowCount': 2, 'reason': '試験'}, 'ROW_COUNT_MISMATCH'))
+    assert ok('execute_sql_query', look)['rows'] == before
+    assert ok('execute_sql_change', {**up, 'expectedRowCount': 1, 'reason': '試験'})['committed']
+    assert ok('execute_sql_query', look)['rows'] == [['変えた']]
+r = ok('execute_sql_change', {'connectionId': 'dev-sqlite', 'queryText': 'INSERT INTO orders (memo) VALUES (?)', 'queryParameterSets': [['a'], ['b']], 'expectedRowCount': 2, 'reason': '試験'})
+assert r['generatedKeys']['rows'] == [[21], [22]], r
+bad('execute_sql_change', {'connectionId': 'dev-sqlite', 'queryText': 'DELETE FROM orders WHERE id = 1', 'reason': 'x'}, 'INVALID_ARGUMENT')
+bad('execute_sql_change', {'connectionId': 'dev-sqlite', 'queryText': 'DELETE FROM orders WHERE id = ?', 'queryParameterSets': [1], 'expectedRowCount': 1, 'reason': 'x'}, 'INVALID_ARGUMENT')
+bad('preview_sql_change', {'connectionId': 'dev-h2', 'queryText': 'DROP TABLE t'}, 'PREVIEW_UNAVAILABLE')
+bad('execute_sql_change', {'connectionId': 'prod', 'queryText': 'DELETE FROM orders WHERE id = 1', 'expectedRowCount': 1, 'reason': 'x'}, 'NOT_PERMITTED')
+assert not forms
+bad('execute_sql_change', {'connectionId': 'dev-sqlite', 'queryText': 'DELETE FROM orders', 'expectedRowCount': 22, 'reason': 'x'}, 'APPROVAL_DECLINED')
+assert len(forms) == 1 and '22行' in forms[0]['message'], forms
+decision[0] = 'session'
+one = {'connectionId': 'dev-pg', 'queryText': "UPDATE orders SET status = 'e2e' WHERE id = 1", 'expectedRowCount': 1, 'reason': '試験の変更'}
+ok('execute_sql_change', one, use='w1', session='W')
+print(forms[1]['message'])
+ok('execute_sql_change', one, use='w2', session='W')
+assert len(forms) == 2 and len(forms[1]['requestedSchema']['properties']['decision']['oneOf']) == 3
+decision[0] = None
+bad('execute_sql_change', {**one, 'queryText': "UPDATE orders SET status = 'e2e'", 'expectedRowCount': 5000}, 'TOO_MANY_ROWS', use='w3', session='W')
+assert len(forms) == 2, '上限を超える変更では、人を呼ばない'
+forms.clear()
 bad('execute_sql_query', {'connectionId': 'dev-h2sa', 'queryText': 'SELECT 1'}, 'APPROVAL_DECLINED')
 assert len(forms) == 1, '管理者のアカウントでは確かめる'
 forms.clear()
-print('12個のツール: 成功')
+print('14個のツール: 成功')
 
 bad('sync_session', {'event': 'call', 'claudeSessionId': 'S1', 'toolUseId': 'x'}, 'NOT_PERMITTED', use='toolu_ai')
 f = home / '.dbmcp/config/connections/dev-pg.toml'
@@ -168,4 +201,8 @@ left = [x for x in children if pathlib.Path('/proc/' + x).exists()]
 assert not left, 'ドライバ用プロセスが残った: %s' % left
 log = subprocess.run([str(home / '.dbmcp/bin/dbmcp'), 'log', '--connection', 'dev-pg', '--count', '6'], env=cli_env, capture_output=True, text=True).stdout
 print(log)
+assert '終わりを記録する前' not in log
+log = subprocess.run([str(home / '.dbmcp/bin/dbmcp'), 'log', '--connection', 'dev-sqlite', '--count', '4'], env=cli_env, capture_output=True, text=True).stdout
+print(log)
+assert '理由: 試験' in log and '2行を変更' in log
 print('すべて成功')

@@ -44,14 +44,37 @@ class SqlClassifierTest {
     }
 
     @Test void changes() {
-        all(CHANGE, "INSERT INTO t VALUES (1)", "UPDATE t SET a = 1 WHERE id = 2", "DELETE FROM t WHERE id IN (SELECT 1)", "REPLACE INTO t VALUES (1)",
+        all(CHANGE, "INSERT INTO t VALUES (1)", "UPDATE t SET a = 1 WHERE id = 2", "DELETE FROM t WHERE id IN (SELECT 1)",
                 "MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN DELETE", "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 2",
                 "WITH d AS (DELETE FROM t WHERE a = 1 RETURNING *) SELECT * FROM d", "WITH s AS (SELECT 1) INSERT INTO t SELECT * FROM s");
         all(RISKY_CHANGE, "UPDATE t SET a = 1", "DELETE FROM t", "TRUNCATE t", "UPDATE t SET a = (SELECT b FROM s WHERE s.id = 1)",
-                "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE a = 1", "UPDATE t SET a = 'WHERE'", "DELETE FROM t -- WHERE id = 1");
+                "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE a = 1", "UPDATE t SET a = 'WHERE'", "DELETE FROM t -- WHERE id = 1",
+                "REPLACE INTO t VALUES (1)", "INSERT OR REPLACE INTO t VALUES (1)", "UPDATE OR REPLACE t SET a = 1 WHERE b = 2");
         all(SCHEMA, "CREATE TABLE t (id int)", "ALTER TABLE t ADD c int", "DROP TABLE t", "CREATE TABLE t AS SELECT 1");
         assertEquals(EnumSet.of(CHANGE, RISKY_CHANGE), assertDoesNotThrow(() ->
                 SqlClassifier.classify("WITH a AS (DELETE FROM t RETURNING *) INSERT INTO u SELECT * FROM a", POSTGRESQL)));
+    }
+
+    static SqlClassifier.Statement read(String sql, Dialect d) { return assertDoesNotThrow(() -> SqlClassifier.read(sql, d), sql); }
+
+    /** 件数を確かめられる文と、自動で付いた番号を取れる文。 */
+    @Test void whatAChangeNeeds() {
+        for (String sql : List.of("INSERT INTO t VALUES (1)", "INSERT INTO t SELECT * FROM s", "UPDATE t SET a = 1 WHERE b = 2", "DELETE FROM t WHERE a = 1", "WITH s AS (SELECT 1) UPDATE t SET a = 1 WHERE b = 2",
+                "MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 1 WHEN NOT MATCHED THEN INSERT VALUES (1)", "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 2",
+                "INSERT INTO t VALUES (1) ON DUPLICATE KEY UPDATE a = 2"))
+            for (Dialect d : Dialect.values()) assertTrue(read(sql, d).single(), sql);
+        for (String sql : List.of("WITH d AS (DELETE FROM t WHERE a = 1 RETURNING *) SELECT * FROM d", "WITH d AS (DELETE FROM t WHERE a = 1 RETURNING *) INSERT INTO u SELECT * FROM d",
+                "WITH d AS (DELETE FROM t WHERE a = 1 RETURNING *) DELETE FROM u WHERE a = 1", "INSERT INTO u WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d"))
+            assertFalse(read(sql, POSTGRESQL).single(), sql);
+        assertTrue(read("INSERT INTO t (a) VALUES (?), (?)", MYSQL).values());
+        assertFalse(read("INSERT INTO t SELECT 1", MYSQL).values());
+        assertFalse(read("INSERT INTO t VALUES ((SELECT 1))", MYSQL).values());
+        assertTrue(read("DELETE FROM t WHERE a = 1 RETURNING *", POSTGRESQL).returning());
+        assertFalse(read("DELETE FROM t WHERE a = 'RETURNING'", POSTGRESQL).returning());
+        assertTrue(read("truncate table t", H2).truncate());
+        refused(ErrorCode.UNCLASSIFIED, H2, "CREATE ALIAS a AS 'int f() { return 1; }'", "CREATE OR REPLACE FORCE TRIGGER x BEFORE INSERT ON t CALL 'a.B'", "CREATE FORCE LINKED TABLE x('', '', '', '', '')",
+                "CREATE AGGREGATE a FOR 'x'", "INSERT INTO t VALUES (FILE_WRITE('a', '/tmp/x'))", "CREATE TABLE x AS SELECT * FROM CSVREAD('/tmp/x')");
+        allRefused(ErrorCode.UNCLASSIFIED, "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO u", "DROP OWNED BY u", "DROP ALL OBJECTS DELETE FILES");
     }
 
     @Test void refusals() {

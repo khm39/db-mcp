@@ -18,15 +18,16 @@ import java.util.List;
 
 /** コマンドの入口。 */
 public final class Main {
-    static final String VERSION = "0.1.1";
+    static final String VERSION = "0.2.0";
     private static final String HELP = """
-        dbmcp %s  DBを読むためのMCPサーバー
+        dbmcp %s  DBを読み書きするためのMCPサーバー
 
           dbmcp setup [--check | --remove]     Claude Codeへの登録と設定をまとめて行う
           dbmcp driver install <名前>          JDBCドライバをダウンロードして登録する
           dbmcp driver add <jar>…              手元のjarを登録する
           dbmcp driver list                    ドライバの一覧
           dbmcp connection add                 接続先を追加する
+          dbmcp connection write <名前>        書き込めるようにする（本番を除く）
           dbmcp connection list                接続先の一覧
           dbmcp connection remove <名前>       接続先と、保管したパスワードを消す
           dbmcp connection password <名前>     パスワードを入れ直す
@@ -99,6 +100,7 @@ public final class Main {
                 Connections c = new Connections(ready(store), workerJar(home), t);
                 switch (sub) {
                     case "add" -> c.add();
+                    case "write" -> c.write(one(rest));
                     case "remove" -> c.remove(one(rest));
                     case "password" -> c.password(one(rest));
                     case "approve" -> c.approve(one(rest));
