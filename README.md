@@ -105,3 +105,7 @@ To remove DB MCP from Claude Code and Claude Desktop, run `~/.db-mcp/bin/db-mcp 
 | Not tested | macOS and Windows. Claude Desktop, Cursor and VS Code. Running with the Bash sandbox enabled. Connecting to MariaDB, SQL Server or Oracle. Writing to a production database. Calls from subagents |
 
 The tests with Claude Code and Codex used a fake AI that gives scripted responses.
+
+## License
+
+DB MCP is licensed under the [Apache License 2.0](LICENSE).
