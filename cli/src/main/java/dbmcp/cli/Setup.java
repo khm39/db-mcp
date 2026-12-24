@@ -11,12 +11,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -24,21 +24,25 @@ import java.util.function.Consumer;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.MissingNode;
 
 /** dbmcp setup。プログラムを ~/.dbmcp に置き、Claude Codeへの登録、権限のルール、フックをまとめて設定する。 */
 final class Setup {
-    private static final boolean WINDOWS = java.io.File.separatorChar == '\\';
+    /** 組織が配る設定。ほかのどの設定よりも優先される。 */
+    private static final Path MANAGED = Path.of(Program.WINDOWS ? "C:\\Program Files\\ClaudeCode\\managed-settings.json"
+            : System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("mac") ? "/Library/Application Support/ClaudeCode/managed-settings.json"
+            : "/etc/claude-code/managed-settings.json");
 
     private final Home home;
     private final Path userHome;
     private final Path claudeDir;
     private final Path claudeJson;
-    private final Path runningJar;
+    private final Program program;
 
     Setup(Home home, Map<String, String> env, Path userHome, Path runningJar) {
         this.home = home;
         this.userHome = userHome;
-        this.runningJar = runningJar;
+        this.program = new Program(home, runningJar);
         String other = env.get("CLAUDE_CONFIG_DIR");
         this.claudeDir = other == null || other.isBlank() ? userHome.resolve(".claude") : Path.of(other);
         this.claudeJson = other == null || other.isBlank() ? userHome.resolve(".claude.json") : claudeDir.resolve(".claude.json");
@@ -51,7 +55,7 @@ final class Setup {
     /** 足りないものがなければ true。何も書かない。 */
     boolean check(Consumer<String> out) throws IOException {
         boolean ok = true;
-        if (Files.isRegularFile(app()) && Files.isRegularFile(script())) out.accept("✓ プログラムは " + home.display(home.root()) + " にあります");
+        if (program.installed()) out.accept("✓ プログラムは " + home.display(home.root()) + " にあります");
         else {
             ok = false;
             out.accept("✗ プログラムが " + home.display(home.root()) + " に入っていません");
@@ -84,6 +88,7 @@ final class Setup {
             ok = false;
             out.accept("! " + w);
         }
+        sandboxAdvice().forEach(out);
         return ok;
     }
 
@@ -91,24 +96,24 @@ final class Setup {
     private List<String> hookWarnings() throws IOException {
         List<String> r = new ArrayList<>();
         String effect = "。「このセッション中は許可」は選べず、毎回の確認になります";
-        try {
-            if (settings(read()).hooksDisabled()) r.add("Claude Codeのフックが、disableAllHooks で止められています" + effect);
-        } catch (UnusableException e) {
-            // 読めないことは、別に知らせている。
-        }
-        String os = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT);
-        Path managed = WINDOWS ? Path.of("C:\\Program Files\\ClaudeCode\\managed-settings.json")
-                : os.contains("mac") ? Path.of("/Library/Application Support/ClaudeCode/managed-settings.json") : Path.of("/etc/claude-code/managed-settings.json");
-        try {
-            if (Files.isReadable(managed)) {
-                JsonNode n = JsonMapper.shared().readTree(Files.readAllBytes(managed));
-                if (n.path("disableAllHooks").asBoolean(false) || n.path("allowManagedHooksOnly").asBoolean(false))
-                    r.add("組織の設定（" + managed + "）で、フックが止められています" + effect);
-            }
-        } catch (JacksonException e) {
-            r.add("組織の設定を読めません: " + managed);
-        }
+        if (parsed(settingsFile()).path("disableAllHooks").asBoolean(false)) r.add("Claude Codeのフックが、disableAllHooks で止められています" + effect);
+        JsonNode managed = parsed(MANAGED);
+        if (managed.path("disableAllHooks").asBoolean(false) || managed.path("allowManagedHooksOnly").asBoolean(false))
+            r.add("組織の設定（" + MANAGED + "）で、フックが止められています" + effect);
         return r;
+    }
+
+    private List<String> sandboxAdvice() throws IOException {
+        return Sandbox.advice(List.of(parsed(MANAGED), parsed(settingsFile())), display(settingsFile()));
+    }
+
+    /** ファイルがないか読めなければ、何も書いていないものとして扱う。 */
+    private static JsonNode parsed(Path file) throws IOException {
+        try {
+            return Files.isReadable(file) ? JsonMapper.shared().readTree(Files.readAllBytes(file)) : MissingNode.getInstance();
+        } catch (JacksonException e) {
+            return MissingNode.getInstance();
+        }
     }
 
     // ---- 設定と取り消し ----
@@ -124,10 +129,10 @@ final class Setup {
         }
         Registration r = registration();
         if (r == Registration.OTHER) throw new Stop("dbmcp という名前で、別のサーバーがClaude Codeに登録されています。何も書いていません。\n先に claude mcp remove dbmcp で外してください");
-        boolean copy = runningJar != null && !(Files.isRegularFile(app()) && Files.isSameFile(app(), runningJar));
+        boolean copy = program.needsCopy();
 
         t.print("次のことを行います。");
-        if (copy) t.print("  プログラムを " + home.display(home.root()) + " に置く（" + home.display(script()) + "）");
+        if (copy) t.print("  プログラムを " + home.display(home.root()) + " に置く（" + home.display(program.script()) + "）");
         if (r == Registration.MISSING) t.print("  Claude Codeに登録する: " + String.join(" ", registerCommand()));
         if (!s.changes.isEmpty()) {
             t.print("  " + display(settingsFile()) + " に足す（控えを同じフォルダに取ります）:");
@@ -136,18 +141,19 @@ final class Setup {
         if (!copy && r == Registration.OK && s.changes.isEmpty()) {
             t.print("  変えるものはありません。設定は済んでいます。");
             hookWarnings().forEach(w -> t.print("! " + w));
+            sandboxAdvice().forEach(t::print);
             return;
         }
         if (!t.confirm("行いますか", true)) throw new Stop("やめました。何も書いていません");
 
         home.create();
-        if (copy) copyProgram();
+        if (copy) program.copy();
         if (!s.changes.isEmpty()) writeSettings(before, s.text(), t);
         if (r == Registration.MISSING) {
             if (!run(registerCommand())) t.print("! claude コマンドを実行できませんでした。次のコマンドを自分で打ってください:\n  " + String.join(" ", registerCommand()));
         }
         t.print("");
-        if (check(t::print)) t.print("終わりました。開いているClaude Codeは、開き直すと使えます。\n次は " + home.display(script()) + " connection add で接続先を追加してください。");
+        if (check(t::print)) t.print("終わりました。開いているClaude Codeは、開き直すと使えます。\n次は " + home.display(program.script()) + " connection add で接続先を追加してください。");
     }
 
     void remove(Terminal t) throws IOException {
@@ -174,68 +180,16 @@ final class Setup {
         t.print("外しました");
     }
 
-    // ---- プログラムの置き場所 ----
-
-    private Path app() { return home.app().resolve("dbmcp.jar"); }
-
-    Path script() { return home.bin().resolve(WINDOWS ? "dbmcp.cmd" : "dbmcp"); }
-
-    private void copyProgram() throws IOException {
-        Path temp = Files.createTempFile(home.app(), "dbmcp", ".tmp");
-        try {
-            Files.copy(runningJar, temp, StandardCopyOption.REPLACE_EXISTING);
-            SecureFiles.restrict(temp, false);
-            Files.move(temp, app(), StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
-            throw new Stop("プログラムを置き換えられません。Claude Codeを閉じてから、もう一度実行してください: " + e.getMessage());
-        } finally {
-            Files.deleteIfExists(temp);
-        }
-        String java = Path.of(System.getProperty("java.home"), "bin", WINDOWS ? "java.exe" : "java").toString();
-        SecureFiles.write(script(), WINDOWS ? windowsScript(java) : unixScript(java));
-        if (Files.getFileAttributeView(script(), PosixFileAttributeView.class) != null)
-            Files.setPosixFilePermissions(script(), PosixFilePermissions.fromString("rwx------"));
-    }
-
-    static final List<String> JAVA_OPTIONS = List.of("-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xmx512m", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.awt.headless=true");
-
-    /** 入れたときのJavaがなくなっていたら、PATHのJavaを使う。 */
-    private static String unixScript(String java) {
-        return """
-            #!/bin/sh
-            java='%s'
-            [ -x "$java" ] || java=java
-            dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-            exec "$java" %s -jar "$dir/app/dbmcp.jar" "$@"
-            """.formatted(java.replace("'", "'\\''"), String.join(" ", JAVA_OPTIONS));
-    }
-
-    private static String windowsScript(String java) {
-        // 端末の文字コードに合わせて出力させるため、stdout.encoding は serve のときだけ登録側で指定する。
-        String options = String.join(" ", JAVA_OPTIONS.stream().filter(o -> !o.startsWith("-Dstd")).toList());
-        return "@echo off\r\nset \"DBMCP_JAVA=" + java + "\"\r\nif not exist \"%DBMCP_JAVA%\" set \"DBMCP_JAVA=java\"\r\n"
-                + "\"%DBMCP_JAVA%\" " + options + " -jar \"%~dp0..\\app\\dbmcp.jar\" %*\r\n";
-    }
-
     // ---- Claude Codeへの登録 ----
-
-    /** Claude Codeが起動するコマンド。Windowsでは .cmd を直接起動できないので、Javaを直接呼ぶ。 */
-    private List<String> serveCommand() {
-        if (!WINDOWS) return List.of(script().toString(), "serve");
-        List<String> c = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString()));
-        c.addAll(JAVA_OPTIONS);
-        c.addAll(List.of("-jar", app().toString(), "serve"));
-        return c;
-    }
 
     private List<String> registerCommand() {
         List<String> c = claude("mcp", "add", "--scope", "user", "dbmcp", "--");
-        c.addAll(serveCommand());
+        c.addAll(program.serveCommand());
         return c;
     }
 
     private static List<String> claude(String... args) {
-        List<String> c = new ArrayList<>(WINDOWS ? List.of("cmd", "/c", "claude") : List.of("claude"));
+        List<String> c = new ArrayList<>(Program.WINDOWS ? List.of("cmd", "/c", "claude") : List.of("claude"));
         c.addAll(Arrays.asList(args));
         return c;
     }
@@ -249,8 +203,7 @@ final class Setup {
             String command = n.path("command").asString("");
             List<String> all = new ArrayList<>(List.of(command));
             n.path("args").forEach(a -> all.add(a.asString("")));
-            boolean ours = all.contains("serve") && all.stream().anyMatch(a -> a.equals(script().toString()) || a.equals(app().toString()));
-            return ours ? Registration.OK : Registration.OTHER;
+            return program.isServeCommand(all) ? Registration.OK : Registration.OTHER;
         } catch (JacksonException e) {
             throw new Stop(display(claudeJson) + " を読めないので、登録を確かめられません。何も書いていません");
         }

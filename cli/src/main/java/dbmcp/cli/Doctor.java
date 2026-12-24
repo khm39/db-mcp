@@ -46,6 +46,7 @@ final class Doctor {
 
     /** 表は作らず、書き込みもしない。 */
     Account check(String name) {
+        store.settings().problems().forEach(p -> out.accept("✗ settings.toml: " + p));
         try {
             Entry e = store.connection(name);
             out.accept("✓ 設定ファイルを読めました（" + e.config().environment().label + "、ドライバ " + e.config().driver() + "）");
@@ -54,7 +55,7 @@ final class Doctor {
             new Approvals(home).check(key, e);
             out.accept("✓ 設定は承認済みです");
             try (WorkerPool pool = pool()) {
-                Map<String, Object> r = pool.use(e, Use.READ, w -> w.call(Map.of("type", "check"), LIMIT, null));
+                Map<String, Object> r = pool.use(e, Use.READ, w -> w.call(Map.of("type", "check"), LIMIT));
                 out.accept("✓ 接続できました: " + r.get("product") + " " + first(r.get("productVersion")) + " / " + r.get("driver") + " " + first(r.get("driverVersion")));
                 out.accept("verified".equals(r.get("readOnlyTransaction")) ? "✓ 読み取り専用のトランザクションになることを確かめました"
                         : "- この製品では、読み取り専用のトランザクションになったかを確かめられません");
@@ -94,7 +95,7 @@ final class Doctor {
             return true;
         }
         try {
-            Map<String, Object> r = pool.use(e, Use.WRITE, w -> w.call(Map.of("type", "checkWrite"), LIMIT, null));
+            Map<String, Object> r = pool.use(e, Use.WRITE, w -> w.call(Map.of("type", "checkWrite"), LIMIT));
             out.accept("✓ 書き込み用アカウントで接続できました" + (allowed ? "" : "。ただし、権限の設定で書き込みを禁止しています"));
             Map<?, ?> can = (Map<?, ?>) r.get("reversible");
             Object data = can.get("data") == null ? t == null ? null : (Object) t.rollbackWorks() : can.get("data");
@@ -103,6 +104,7 @@ final class Doctor {
                     : "! データの変更を取り消せないので、危険な変更として扱います");
             if (!Boolean.TRUE.equals(can.get("schema"))) out.accept("- 表定義の変更は、この製品では取り消せません");
             if (r.get("findings") instanceof List<?> f) f.forEach(x -> out.accept("! 書き込み用アカウント: " + x));
+            if (e.config().environment() == Environment.PRODUCTION) out.accept("! 本番の接続先に、書き込み用アカウントがあります。このアカウントがdbmcpを通さずに使われることは、完全には防げません");
             return true;
         } catch (DbmcpException x) {
             out.accept("✗ 書き込み用アカウント: " + Service.describe(x).replaceFirst("\n.*", ""));
@@ -161,12 +163,6 @@ final class Doctor {
     }
 
     private static Map<String, Object> step(WorkerPool pool, Entry e, Use use, String step, String table) throws DbmcpException {
-        return pool.use(e, use, w -> w.call(Map.of("type", "writeTest", "step", step, "table", table), LIMIT, null));
-    }
-
-    /** jarやファイルの置き場所など、接続先によらないこと。 */
-    void common() throws IOException {
-        if (!Files.isDirectory(home.root())) throw new Stop("まだ使う準備ができていません。dbmcp setup を実行してください");
-        store.settings().problems().forEach(p -> out.accept("✗ settings.toml: " + p));
+        return pool.use(e, use, w -> w.call(Map.of("type", "writeTest", "step", step, "table", table), LIMIT));
     }
 }

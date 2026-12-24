@@ -30,9 +30,9 @@ public final class SqlClassifier {
     /**
      * SQLの種類と、変更のときに要ること。
      * code は、H2ならJavaのコードを動かす定義。single は、変更が1つだけで、DBの返す件数がそのまま変わった件数になるもの。
-     * returning は RETURNING で行を返すもの。values は、値を並べて行を足すだけの INSERT。
+     * drop は DROP で始まるもの。returning は RETURNING で行を返すもの。values は、値を並べて行を足すだけの INSERT。
      */
-    public record Statement(Set<SqlKind> kinds, boolean truncate, boolean code, boolean single, boolean returning, boolean values) {}
+    public record Statement(Set<SqlKind> kinds, boolean truncate, boolean drop, boolean code, boolean single, boolean returning, boolean values) {}
 
     private record Outcome(Statement statement, ErrorCode error, String reason) {
         static Outcome refuse(String reason) { return new Outcome(null, ErrorCode.UNCLASSIFIED, reason); }
@@ -44,7 +44,7 @@ public final class SqlClassifier {
     public static Statement read(String sql, Dialect dialect) throws DbmcpException {
         Outcome first = null;
         for (Reading reading : dialect.readings(sql)) {
-            Outcome o = outcome(sql, reading);
+            Outcome o = outcome(sql, reading, dialect);
             if (first == null) {
                 first = o;
             } else if (!first.sameAs(o)) {
@@ -63,19 +63,23 @@ public final class SqlClassifier {
         return first.statement;
     }
 
-    private static Outcome outcome(String sql, Reading reading) {
+    private static Outcome outcome(String sql, Reading reading, Dialect dialect) {
         List<Token> t;
         try {
             t = SqlLexer.read(sql, reading);
         } catch (SqlLexer.UnreadableException e) {
             return Outcome.refuse(e.getMessage());
         }
-        if (!t.isEmpty() && t.getLast().symbol(';')) t = t.subList(0, t.size() - 1);
         if (t.stream().anyMatch(x -> x.symbol(';')))
             return new Outcome(null, ErrorCode.MULTIPLE_STATEMENTS, "SQLが2文以上あります");
         int start = 0;
         while (start < t.size() && t.get(start).symbol('(')) start++;
         if (start == t.size() || t.get(start).type() != Type.WORD) return Outcome.refuse("SQLの始まりを読めません");
+        if (dialect == Dialect.UNKNOWN) {
+            String hidden = WithoutSemicolon.second(t, start);
+            if (hidden != null)
+                return Outcome.refuse("SQLの途中の " + hidden + " から別の文が始まると読むDBがあるので、扱いません。列や表の名前なら、引用符で囲んでください");
+        }
         String first = t.get(start).text();
         String second = start + 1 < t.size() ? t.get(start + 1).text() : "";
         return switch (first) {
@@ -95,7 +99,7 @@ public final class SqlClassifier {
 
     private static Outcome outcome(List<Token> t, int start, Set<SqlKind> kinds) {
         // 読み取りでは、ほかの項目を使わない。方言による読み方の小さな違いで断らないように、そろえる。
-        if (kinds.equals(Set.of(SqlKind.READ))) return new Outcome(new Statement(kinds, false, false, false, false, false), null, null);
+        if (kinds.equals(Set.of(SqlKind.READ))) return new Outcome(new Statement(kinds, false, false, false, false, false, false), null, null);
         String first = t.get(start).text();
         boolean code = kinds.contains(SqlKind.SCHEMA) && t.subList(start, Math.min(start + 6, t.size())).stream().anyMatch(x -> x.type() == Type.WORD && H2_CODE.contains(x.text()));
         int changes = 0;
@@ -108,7 +112,7 @@ public final class SqlClassifier {
             top &= x.depth() == t.get(start).depth();
         }
         boolean insert = first.equals("INSERT");
-        return new Outcome(new Statement(kinds, first.equals("TRUNCATE"), code, changes == 1 && top, has(t, "RETURNING"),
+        return new Outcome(new Statement(kinds, first.equals("TRUNCATE"), first.equals("DROP"), code, changes == 1 && top, has(t, "RETURNING"),
                 insert && has(t, "VALUES") && !has(t, "SELECT") && !has(t, "TABLE") && !has(t, "WITH")), null, null);
     }
 

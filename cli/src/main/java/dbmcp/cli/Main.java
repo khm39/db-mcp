@@ -18,7 +18,7 @@ import java.util.List;
 
 /** コマンドの入口。 */
 public final class Main {
-    static final String VERSION = "0.2.0";
+    static final String VERSION = "0.3.0";
     private static final String HELP = """
         dbmcp %s  DBを読み書きするためのMCPサーバー
 
@@ -70,7 +70,7 @@ public final class Main {
                 DbmcpServer.run(home, workerJar(home), VERSION);
             }
             case "setup" -> {
-                Setup setup = new Setup(home, System.getenv(), Path.of(System.getProperty("user.home")), runningJar());
+                Setup setup = setup(home);
                 switch (sub) {
                     case "" -> setup.install(terminal());
                     case "--check" -> {
@@ -109,15 +109,13 @@ public final class Main {
             }
             case "doctor" -> {
                 if (sub.isEmpty() || sub.startsWith("-")) throw usage();
-                Doctor doctor = new Doctor(store, null, System.out::println);
-                doctor.common();
-                doctor = new Doctor(store, workerJar(home), System.out::println);
+                if (!Files.isDirectory(home.root())) throw new Stop("まだ使う準備ができていません。dbmcp setup を実行してください");
+                Doctor doctor = new Doctor(store, workerJar(home), System.out::println);
                 if (rest.equals(List.of(sub, "--write-test"))) return doctor.writeTest(sub, terminal()) ? 0 : 1;
                 if (rest.size() != 1) throw usage();
                 Doctor.Account a = doctor.check(sub);
-                Setup setup = new Setup(home, System.getenv(), Path.of(System.getProperty("user.home")), runningJar());
                 System.out.println();
-                setup.check(System.out::println);
+                setup(home).check(System.out::println);
                 return a == Doctor.Account.FAILED ? 1 : 0;
             }
             case "log" -> LogView.show(home, rest, System.out::println);
@@ -127,6 +125,8 @@ public final class Main {
         }
         return 0;
     }
+
+    private static Setup setup(Home home) { return new Setup(home, System.getenv(), Path.of(System.getProperty("user.home")), runningJar()); }
 
     private static Stop usage() { return new Stop("コマンドの書き方が違います。\n\n" + HELP); }
 

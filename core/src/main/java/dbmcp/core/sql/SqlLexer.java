@@ -9,8 +9,8 @@ import java.util.Locale;
 final class SqlLexer {
     enum Type { WORD, SYMBOL, QUOTED }
 
-    /** depth は、かっこの深さ。開きかっこは外側の深さを持つ。 */
-    record Token(Type type, String text, int depth) {
+    /** depth は、かっこの深さ。開きかっこは外側の深さを持つ。start と end は、もとのSQLでの位置。 */
+    record Token(Type type, String text, int depth, int start, int end) {
         boolean is(String word) { return type == Type.WORD && text.equals(word); }
         boolean symbol(char c) { return type == Type.SYMBOL && text.charAt(0) == c; }
     }
@@ -31,10 +31,12 @@ final class SqlLexer {
         this.r = r;
     }
 
+    /** 文の終わりの ; は含めない。 */
     static List<Token> read(String sql, Reading reading) throws UnreadableException {
         SqlLexer lexer = new SqlLexer(sql, reading);
         while (lexer.i < sql.length()) lexer.next();
-        return lexer.tokens;
+        List<Token> t = lexer.tokens;
+        return !t.isEmpty() && t.getLast().symbol(';') ? t.subList(0, t.size() - 1) : t;
     }
 
     private void next() throws UnreadableException {
@@ -64,11 +66,14 @@ final class SqlLexer {
             word();
         } else {
             if (c == ')') depth--;
-            tokens.add(new Token(Type.SYMBOL, String.valueOf(c), depth));
-            if (c == '(') depth++;
             i++;
+            add(Type.SYMBOL, String.valueOf(c), i - 1);
+            if (c == '(') depth++;
         }
     }
+
+    /** start から今の位置までを、1つの部分として足す。 */
+    private void add(Type type, String text, int start) { tokens.add(new Token(type, text, depth, start, i)); }
 
     private char at(int offset) { return i + offset < s.length() ? s.charAt(i + offset) : '\n'; }
 
@@ -102,6 +107,7 @@ final class SqlLexer {
 
     /** 閉じる引用符まで進む。2つ続く引用符は、中の1文字と読む。 */
     private void quoted(char close, boolean backslash) throws UnreadableException {
+        int start = i;
         for (i++; i < s.length(); i++) {
             char c = s.charAt(i);
             if (c == '\\' && backslash) {
@@ -109,7 +115,7 @@ final class SqlLexer {
             } else if (c == close) {
                 if (at(1) != close || i + 1 >= s.length()) {
                     i++;
-                    tokens.add(new Token(Type.QUOTED, "", depth));
+                    add(Type.QUOTED, "", start);
                     return;
                 }
                 i++;
@@ -125,8 +131,9 @@ final class SqlLexer {
         String tag = s.substring(i, end + 1);
         int close = s.indexOf(tag, end + 1);
         if (close < 0) throw new UnreadableException("$$ が閉じていません");
+        int start = i;
         i = close + tag.length();
-        tokens.add(new Token(Type.QUOTED, "", depth));
+        add(Type.QUOTED, "", start);
         return true;
     }
 
@@ -152,7 +159,7 @@ final class SqlLexer {
         if (Character.isDigit(text.charAt(0)) || text.charAt(0) == '$')
             for (String w : SqlClassifier.NOT_READ)
                 if (text.length() > w.length() && text.endsWith(w)) text = w;
-        tokens.add(new Token(Type.WORD, text, depth));
+        add(Type.WORD, text, start);
     }
 
     private void qQuoted() throws UnreadableException {
@@ -166,7 +173,8 @@ final class SqlLexer {
         };
         int end = s.indexOf(close + "'", i + 2);
         if (end < 0) throw new UnreadableException("q' … ' が閉じていません");
+        int start = i;
         i = end + 2;
-        tokens.add(new Token(Type.QUOTED, "", depth));
+        add(Type.QUOTED, "", start);
     }
 }

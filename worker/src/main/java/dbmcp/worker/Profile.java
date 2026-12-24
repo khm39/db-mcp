@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** DBの製品ごとの違い。知らない製品は generic で扱う。 */
 abstract class Profile {
@@ -54,9 +55,11 @@ abstract class Profile {
     /** 実行した文についてのDBからの警告。 */
     List<String> warnings(Connection c, Statement s) throws SQLException {
         List<String> r = new ArrayList<>();
-        for (SQLWarning w = s.getWarnings(); w != null && r.size() < 10; w = w.getNextWarning()) r.add(String.valueOf(w.getMessage()));
+        for (SQLWarning w = s.getWarnings(); w != null && r.size() < 10; w = w.getNextWarning()) r.add(message(w));
         return r;
     }
+
+    String message(SQLWarning w) { return String.valueOf(w.getMessage()); }
 
     /** 読み取り用アカウントで書き込めないかを調べる。verified と findings を返す。 */
     abstract Map<String, Object> checkAccount(Connection c) throws SQLException;
@@ -76,6 +79,18 @@ abstract class Profile {
 
     /** このトランザクションで変わった行の数。トリガーや外部キーの連動も含む。数えられない製品では -1。 */
     long touchedRows(Connection c) throws SQLException { return -1; }
+
+    /** 読んだ行を、変えるまでほかの人に変えさせないためにSELECTの後ろに付ける句。 */
+    String lockRows() { return ""; }
+
+    /**
+     * TRUNCATEかDROPを実行した直後に、どの表の中身が消えたかの印を取る。取り消した後で emptiedTables に渡す。
+     * 2回実行して同じ印なら、同じ表が消える。取り消せる製品だけで使う。
+     */
+    Set<String> emptiedMark(Connection c, String kind) throws SQLException { throw new UnsupportedOperationException(); }
+
+    /** 実行を取り消した後で、印から表を割り出す。数えてから消すまでの間に、ほかの人が行を足せないようにもする。 */
+    List<Emptied.Table> emptiedTables(Connection c, Set<String> mark) throws SQLException { throw new UnsupportedOperationException(); }
 
     /** 確定のときまで後回しにされる制約を、先に調べる。 */
     void checkConstraints(Connection c) throws SQLException {}
@@ -118,6 +133,14 @@ abstract class Profile {
 
     static Failure notReadOnly() {
         return new Failure("SQL_ERROR", "読み取り専用のトランザクションになったことを確かめられないので、実行していません");
+    }
+
+    static List<String> list(Connection c, String sql) throws SQLException {
+        List<String> r = new ArrayList<>();
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
+            while (rs.next()) r.add(rs.getString(1));
+        }
+        return r;
     }
 
     static String one(Connection c, String sql) throws SQLException {

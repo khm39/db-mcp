@@ -180,7 +180,7 @@ final class Session {
         return new Failure("SQL_ERROR", hideSecrets(message(e)), e.getSQLState(), e.getErrorCode());
     }
 
-    private void checkCancelled() throws Failure {
+    void checkCancelled() throws Failure {
         synchronized (lock) {
             if (cancelled.contains(currentId)) throw new Failure("CANCELLED", "取り消しました");
         }

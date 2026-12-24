@@ -1,8 +1,8 @@
 package dbmcp.mcp;
 
 import dbmcp.core.DbmcpException;
+import dbmcp.core.service.Caller;
 import dbmcp.core.service.Service;
-import dbmcp.core.service.Service.Caller;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -92,15 +92,16 @@ final class Tools {
             (s, c, a) -> s.query(c, a.required("connectionId"), a.required("queryText"), a.list("queryParameters"), a.integer("maxRowCount"))),
         new Definition("preview_sql_change", "変更の下見",
             "データや表定義を変えるSQLを1文だけ実行し、すぐに取り消して、変わる行数を返す。データは変わらない。execute_sql_change の前に、条件が正しいかを確かめるために使う。"
-            + "トリガーや外部キーの連動で、ほかの行も変わるときは otherChangedRowCount に出る。DELETEの前には特に確かめる。"
-            + "実行する間は行がロックされ、連番は進んだまま戻らない。取り消せると確かめられない変更（H2のCREATEやTRUNCATEなど）では使えない。"
-            + "どの行が変わるかを見たいときは、同じ条件のSELECTを execute_sql_query で実行する。",
+            + "UPDATEとDELETEでは、変わる行の一部を、変更前の値で sampleRows に返す。変えたい行だけが含まれているかを、必ず見て確かめる。"
+            + "トリガーや外部キーの連動で、ほかの行も変わるときは otherChangedRowCount に、DROPとTRUNCATEで消える行は removedRowCount に出る。"
+            + "実行する間は行や表がロックされ、連番は進んだまま戻らない。取り消せると確かめられない変更（H2のCREATEやTRUNCATEなど）では使えない。",
             props("connectionId", CONNECTION, "queryText", CHANGE, "queryParameters", parameters(), "queryParameterSets", parameterSets()),
             List.of("connectionId", "queryText"), (s, c, a) -> s.previewChange(c, a.required("connectionId"), a.required("queryText"), a.sets())),
         new Definition("execute_sql_change", "変更のSQLを実行",
             "データを変えるSQL（INSERT、UPDATE、DELETE、MERGE、TRUNCATE）か、表定義を変えるSQL（CREATE、ALTER、DROP）を1文だけ実行し、確定する。"
             + "データの変更では、変わるはずの行数を expectedRowCount に必ず入れる。実際の行数と違うか、上限を超えると、確定せずに取り消してエラーを返す。"
-            + "行数が分からないときは、先に preview_sql_change で確かめる。同じSQLを値だけ変えて繰り返すときは queryParameterSets にまとめると、全部が成功したときだけ確定する。"
+            + "違ったときは、行数だけを変えてやり直すことはできない。preview_sql_change で、変わる行が意図したものかを先に確かめる。"
+            + "同じSQLを値だけ変えて繰り返すときは queryParameterSets にまとめると、全部が成功したときだけ確定する。"
             + "INSERTでは、DBが自動で付けた番号が generatedKeys に入る。RETURNING も使える（PostgreSQLとSQLite）。"
             + "権限が ask の接続先では、利用者に確認のフォームが出る。BEGINやCOMMIT、GRANT、プロシージャの呼び出しはできない。"
             + "OUTCOME_UNKNOWN が返ったら、やり直す前に今の値を確かめる。",

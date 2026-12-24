@@ -28,9 +28,11 @@ public record Home(Path root) {
     public Path work() { return state().resolve("work"); }
     public Path pending() { return root.resolve("pending"); }
     public Path logs() { return root.resolve("logs"); }
+    /** 変更のパラメータと、変更前の行。DBの中身なので、logs とは分けて短い間だけ残す。 */
+    public Path changes() { return root.resolve("changes"); }
 
     public void create() throws IOException {
-        for (Path p : List.of(root, app(), bin(), drivers(), root.resolve("config"), driverConfigs(), connectionConfigs(), secrets(), state(), pending(), logs()))
+        for (Path p : List.of(root, app(), bin(), drivers(), root.resolve("config"), driverConfigs(), connectionConfigs(), secrets(), state(), pending(), logs(), changes()))
             SecureFiles.createDirectory(p);
     }
 

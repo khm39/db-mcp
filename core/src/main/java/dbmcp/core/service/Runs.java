@@ -1,8 +1,8 @@
 package dbmcp.core.service;
 
+import dbmcp.core.Cancellation;
 import dbmcp.core.DbmcpException;
 import dbmcp.core.ErrorCode;
-import dbmcp.core.worker.WorkerProcess;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -28,29 +28,16 @@ final class Runs {
         private Long elapsedMs;
         private Integer rows;
         private String error;
-        private WorkerProcess.Running running;
-        private boolean stopRequested;
+        private final Cancellation cancellation;
 
-        private Run(String id, String connection, String sql) {
+        private Run(String id, String connection, String sql, Cancellation cancellation) {
             this.id = id;
+            this.cancellation = cancellation;
             this.connection = connection;
             this.sql = sql;
         }
 
-        void running(WorkerProcess.Running r) {
-            boolean stop;
-            synchronized (this) {
-                running = r;
-                status = "running";
-                stop = stopRequested;
-            }
-            if (stop) Thread.ofVirtual().start(r::stop);
-        }
-
-        /** 実行の前に、止めるよう頼まれていないかを確かめる。 */
-        synchronized void checkStopped() throws DbmcpException {
-            if (stopRequested) throw new DbmcpException(ErrorCode.CANCELLED, "実行する前に止めました");
-        }
+        synchronized void running() { status = "running"; }
 
         synchronized void finished(int count) { end("finished", count, null); }
 
@@ -60,9 +47,10 @@ final class Runs {
             status = newStatus;
             rows = count;
             error = code;
-            running = null;
             elapsedMs = elapsed();
         }
+
+        private synchronized boolean active() { return elapsedMs == null; }
 
         long elapsed() { return (System.nanoTime() - startedNanos) / 1_000_000; }
 
@@ -79,8 +67,8 @@ final class Runs {
         }
     }
 
-    synchronized Run start(String connection, String sql) {
-        Run r = new Run("q-" + ++last, connection, sql);
+    synchronized Run start(String connection, String sql, Cancellation cancellation) {
+        Run r = new Run("q-" + ++last, connection, sql, cancellation);
         runs.addFirst(r);
         // 実行中のものは消さない。
         if (runs.size() > KEEP) runs.remove(lastEnded());
@@ -107,18 +95,12 @@ final class Runs {
             for (Run r : runs) if (r.id.equals(id)) found = r;
         }
         if (found == null) throw new DbmcpException(ErrorCode.INVALID_ARGUMENT, "この番号のSQLはありません: " + id + "。番号は list_recent_sql_queries で確かめてください");
-        WorkerProcess.Running running;
-        boolean wasActive;
-        synchronized (found) {
-            wasActive = found.elapsedMs == null;
-            if (wasActive) found.stopRequested = true;
-            running = found.running;
-        }
-        if (running != null) running.stop();
+        boolean active = found.active();
+        if (active) found.cancellation.cancel();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("sessionId", id);
-        m.put("stopped", wasActive);
-        m.put("detail", wasActive ? "止めました" : "すでに終わっています");
+        m.put("stopped", active);
+        m.put("detail", active ? "止めるよう頼みました。間に合ったかは、list_recent_sql_queries の status で分かります" : "すでに終わっています");
         return m;
     }
 }

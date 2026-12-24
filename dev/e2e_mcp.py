@@ -22,6 +22,8 @@ def reader():
         if m.get('method') == 'elicitation/create':
             forms.append(m['params'])
             d = decision[0]
+            if d == 'ignore':  # 利用者がフォームに答えないまま
+                continue
             send({'jsonrpc': '2.0', 'id': m['id'], 'result': {'action': 'accept', 'content': {'decision': d}} if d else {'action': 'cancel'}})
         elif 'id' in m:
             with ready:
@@ -112,6 +114,25 @@ time.sleep(1)
 q = [x for x in ok('list_recent_sql_queries', {'connectionId': 'dev-pg'})['queries'] if x['status'] == 'running']
 assert ok('cancel_sql_query', {'sessionId': q[0]['sessionId']})['stopped']
 assert wait(slow)['content'][0]['text'].startswith('CANCELLED')
+
+
+def last(name):
+    """その接続先の、終わった最後の呼び出しの記録。"""
+    lines = [json.loads(x) for f in (home / '.dbmcp/logs').glob('*/*.jsonl') for x in f.read_text().splitlines()]
+    return max((x for x in lines if x.get('connection') == name and 'phase' not in x), key=lambda x: x['time'])
+
+
+def cancelled(i, name):
+    """クライアントから中断を知らせる。答えは返らず、すぐに止まる。"""
+    time.sleep(1)
+    send({'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': i, 'reason': 'Esc'}})
+    time.sleep(2)
+    assert i not in replies
+    r = last(name)
+    assert r['error'] == 'CANCELLED' and r['cancelRequested'] and not r.get('committed'), r
+
+
+cancelled(tool('execute_sql_query', {'connectionId': 'dev-pg', 'queryText': 'SELECT pg_sleep(20)'}), 'dev-pg')
 assert not forms
 
 # 変更。SQLiteとH2は確認なし、PostgreSQLは確認あり
@@ -122,9 +143,11 @@ for name, table, column in (('dev-sqlite', 'orders', 'memo'), ('dev-h2', 't', 'n
     look = {'connectionId': name, 'queryText': 'SELECT %s FROM %s WHERE id = 1' % (column, table)}
     before = ok('execute_sql_query', look)['rows']
     v = ok('preview_sql_change', up)
-    assert v['changedRowCount'] == 1 and v['committed'] is False and ok('execute_sql_query', look)['rows'] == before
+    assert v['changedRowCount'] == 1 and v['committed'] is False and len(v['sampleRows']) == 1 and '変えた' not in str(v['sampleRows']) and ok('execute_sql_query', look)['rows'] == before
     print(bad('execute_sql_change', {**up, 'expectedRowCount': 2, 'reason': '試験'}, 'ROW_COUNT_MISMATCH'))
     assert ok('execute_sql_query', look)['rows'] == before
+    bad('execute_sql_change', {**up, 'expectedRowCount': 1, 'reason': '試験'}, 'PREVIEW_REQUIRED')
+    ok('preview_sql_change', up)
     assert ok('execute_sql_change', {**up, 'expectedRowCount': 1, 'reason': '試験'})['committed']
     assert ok('execute_sql_query', look)['rows'] == [['変えた']]
 r = ok('execute_sql_change', {'connectionId': 'dev-sqlite', 'queryText': 'INSERT INTO orders (memo) VALUES (?)', 'queryParameterSets': [['a'], ['b']], 'expectedRowCount': 2, 'reason': '試験'})
@@ -135,7 +158,9 @@ bad('preview_sql_change', {'connectionId': 'dev-h2', 'queryText': 'DROP TABLE t'
 bad('execute_sql_change', {'connectionId': 'prod', 'queryText': 'DELETE FROM orders WHERE id = 1', 'expectedRowCount': 1, 'reason': 'x'}, 'NOT_PERMITTED')
 assert not forms
 bad('execute_sql_change', {'connectionId': 'dev-sqlite', 'queryText': 'DELETE FROM orders', 'expectedRowCount': 22, 'reason': 'x'}, 'APPROVAL_DECLINED')
-assert len(forms) == 1 and '22行' in forms[0]['message'], forms
+assert len(forms) == 1 and '22 行' in forms[0]['message'], forms
+bad('execute_sql_change', {'connectionId': 'dev-h2', 'queryText': 'DROP TABLE t', 'reason': 'x'}, 'APPROVAL_DECLINED')
+assert ' 行が消えます。取り消せません' in forms.pop()['message']
 decision[0] = 'session'
 one = {'connectionId': 'dev-pg', 'queryText': "UPDATE orders SET status = 'e2e' WHERE id = 1", 'expectedRowCount': 1, 'reason': '試験の変更'}
 ok('execute_sql_change', one, use='w1', session='W')
@@ -145,6 +170,10 @@ assert len(forms) == 2 and len(forms[1]['requestedSchema']['properties']['decisi
 decision[0] = None
 bad('execute_sql_change', {**one, 'queryText': "UPDATE orders SET status = 'e2e'", 'expectedRowCount': 5000}, 'TOO_MANY_ROWS', use='w3', session='W')
 assert len(forms) == 2, '上限を超える変更では、人を呼ばない'
+decision[0] = 'ignore'
+cancelled(tool('execute_sql_change', one), 'dev-pg')
+assert len(forms) == 3 and not list((home / '.dbmcp/pending').glob('*'))
+decision[0] = None
 forms.clear()
 bad('execute_sql_query', {'connectionId': 'dev-h2sa', 'queryText': 'SELECT 1'}, 'APPROVAL_DECLINED')
 assert len(forms) == 1, '管理者のアカウントでは確かめる'
@@ -192,7 +221,7 @@ approve()
 ok('execute_sql_query', sql)
 print('承認フォームとセッション中の許可: 成功')
 
-children = subprocess.run(['pgrep', '-f', 'dbmcp.worker.WorkerMain'], capture_output=True, text=True).stdout.split()
+children = subprocess.run(['pgrep', '-P', str(p.pid)], capture_output=True, text=True).stdout.split()
 assert children
 p.stdin.close()
 assert p.wait(5) == 0
@@ -204,5 +233,8 @@ print(log)
 assert '終わりを記録する前' not in log
 log = subprocess.run([str(home / '.dbmcp/bin/dbmcp'), 'log', '--connection', 'dev-sqlite', '--count', '4'], env=cli_env, capture_output=True, text=True).stdout
 print(log)
-assert '理由: 試験' in log and '2行を変更' in log
+assert '理由: 試験' in log and '2行を変更' in log and '値と変更前の行: ~/.dbmcp/changes/' in log
+kept = [json.loads(x) for x in max((home / '.dbmcp/changes').glob('*/*.jsonl'), key=lambda f: f.stat().st_mtime).read_text().splitlines()]
+print(kept)
+assert kept[0]['connection'] == 'dev-pg' and kept[1]['columns'] and kept[2][0] == 1
 print('すべて成功')

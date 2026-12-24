@@ -1,5 +1,6 @@
 package dbmcp.core.worker;
 
+import dbmcp.core.Cancellation;
 import dbmcp.core.DbmcpException;
 import dbmcp.core.ErrorCode;
 import dbmcp.core.config.SecureFiles;
@@ -43,7 +44,7 @@ public final class WorkerProcess implements AutoCloseable {
     private volatile long lastUsed = System.nanoTime();
 
     /** 実行中の1件。別のスレッドから止めるために使う。 */
-    public final class Running {
+    private final class Running {
         private final long id;
         private final CompletableFuture<Map<String, Object>> reply;
         private volatile boolean stopped;
@@ -54,7 +55,7 @@ public final class WorkerProcess implements AutoCloseable {
         }
 
         /** 取り消しを頼む。5秒で止まらなければプロセスを止める。 */
-        public void stop() {
+        void stop() {
             if (reply.isDone()) return;
             stopped = true;
             try {
@@ -70,8 +71,6 @@ public final class WorkerProcess implements AutoCloseable {
             }
         }
     }
-
-    public interface Listener { void started(Running running); }
 
     /** work は、一時ファイルを置くフォルダ。この中にプロセスごとのフォルダを作り、終わったら消す。 */
     public WorkerProcess(Path workerJar, Map<String, Object> hello, Map<String, Object> configure, Duration queueLimit, Path work) throws DbmcpException {
@@ -95,8 +94,8 @@ public final class WorkerProcess implements AutoCloseable {
         Thread.ofVirtual().start(this::readReplies);
         Thread.ofVirtual().start(this::readStderr);
         try {
-            call(hello, START, null);
-            call(configure, START, null);
+            call(hello, START);
+            call(configure, START);
         } catch (DbmcpException e) {
             close();
             throw e;
@@ -127,8 +126,12 @@ public final class WorkerProcess implements AutoCloseable {
         }
     }
 
-    /** 1件を実行して答えを待つ。時間を超えたら取り消す。 */
-    public Map<String, Object> call(Map<String, Object> request, Duration timeout, Listener listener) throws DbmcpException {
+    public Map<String, Object> call(Map<String, Object> request, Duration timeout) throws DbmcpException {
+        return call(request, timeout, new Cancellation(), () -> {});
+    }
+
+    /** 1件を実行して答えを待つ。時間を超えたら取り消す。started は、依頼を送ったときに呼ぶ。 */
+    public Map<String, Object> call(Map<String, Object> request, Duration timeout, Cancellation cancellation, Runnable started) throws DbmcpException {
         try {
             if (!turn.tryLock(queueLimit.toMillis(), TimeUnit.MILLISECONDS))
                 throw new DbmcpException(ErrorCode.BUSY, "順番が回ってきませんでした（" + queueLimit.toSeconds() + "秒）");
@@ -137,14 +140,14 @@ public final class WorkerProcess implements AutoCloseable {
             throw new DbmcpException(ErrorCode.CANCELLED, "待っている間に止められました");
         }
         try {
-            return callNow(request, timeout, listener);
+            return callNow(request, timeout, cancellation, started);
         } finally {
             lastUsed = System.nanoTime();
             turn.unlock();
         }
     }
 
-    private Map<String, Object> callNow(Map<String, Object> request, Duration timeout, Listener listener) throws DbmcpException {
+    private Map<String, Object> callNow(Map<String, Object> request, Duration timeout, Cancellation cancellation, Runnable started) throws DbmcpException {
         long id = ids.incrementAndGet();
         CompletableFuture<Map<String, Object>> reply = new CompletableFuture<>();
         waiting.put(id, reply);
@@ -153,8 +156,11 @@ public final class WorkerProcess implements AutoCloseable {
             if (!isAlive()) throw brokenError();
             Map<String, Object> message = new LinkedHashMap<>(request);
             message.put("id", id);
+            // 順番を待つ間に止められていたら、送らない。
+            cancellation.check();
             Frames.write(out, message);
-            if (listener != null) listener.started(running);
+            started.run();
+            cancellation.onCancel(running::stop);
             Map<String, Object> r;
             boolean timedOut = false;
             try {

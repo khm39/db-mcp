@@ -12,7 +12,6 @@ import dbmcp.core.config.ConnectionConfig.Use;
 import dbmcp.core.config.DriverConfig;
 import dbmcp.core.config.Environment;
 import dbmcp.core.config.Home;
-import dbmcp.core.config.Limits;
 import dbmcp.core.config.Permission;
 import dbmcp.core.config.SecureFiles;
 import dbmcp.core.secret.Key;
@@ -29,6 +28,18 @@ import java.util.Map;
 
 /** dbmcp connection … */
 final class Connections {
+    /** 入力されたパスワード。使い終わったら中身を消す。 */
+    private static final class Passwords implements AutoCloseable {
+        private final Map<Use, char[]> values = new EnumMap<>(Use.class);
+
+        void put(Use use, char[] password) {
+            char[] old = values.put(use, password);
+            if (old != null) Arrays.fill(old, '\0');
+        }
+
+        @Override public void close() { values.values().forEach(p -> Arrays.fill(p, '\0')); }
+    }
+
     private final ConfigStore store;
     private final Home home;
     private final Terminal t;
@@ -47,52 +58,53 @@ final class Connections {
                 ? "使えるのは英数字と - と _ です（63文字まで）" : Files.exists(home.connectionConfig(x)) ? "この名前は登録済みです" : null);
         Environment environment = Environment.values()[t.choose("環境", Arrays.stream(Environment.values()).map(e -> e.label).toList(), -1)];
         DriverConfig driver = chooseDriver();
-        Catalog known = Catalog.ALL.stream().filter(c -> c.driverClass().equals(driver.driverClass())).findFirst().orElse(null);
-        char[][] passwords = new char[2][];
-        String url;
-        Account read, write = null;
-        if (driver.profile().equals("sqlite")) {
-            url = "jdbc:sqlite:" + sqliteFile(t.ask("DBのファイルの場所", null, Connections::sqliteProblem));
-            read = new Account("", SecretKind.NONE, List.of(), false);
-        } else {
-            url = t.ask("接続URL（例: " + (known == null ? "jdbc:…" : known.urlExample()) + "）", null, x -> {
-                if (!x.startsWith("jdbc:")) return "jdbc: で始めてください";
-                if (x.matches("(?i)jdbc:h2:.*\\.mv\\.db(;.*)?")) return "H2のURLでは、最後の .mv.db を外してください";
-                List<String> p = ConnectionConfig.urlProblems(x);
-                return p.isEmpty() ? null : p.getFirst().replaceFirst("。.*", "") + "。この後で別に尋ねるので、URLからは外してください";
-            });
-            t.print("読み取り用のアカウントを登録します。SELECTだけを許したアカウントなら、確認なしで読めます。");
-            read = account("読み取り用", passwords, 0);
-        }
-
-        Map<SqlKind, Permission> permissions = permissions(environment);
-        if (permissions.get(SqlKind.CHANGE) != Permission.DENY) write = writeAccount(driver, passwords);
-        ConnectionConfig c = new ConnectionConfig(name, environment, driver.name(), url, read, write, permissions, Limits.DEFAULT, Map.of(), Map.of());
-        SecureFiles.write(home.connectionConfig(name), c.toToml());
-        try {
-            Entry e = store.connection(name);
-            save(e, passwords);
+        try (Passwords passwords = new Passwords()) {
+            Address address = address(driver, passwords);
+            Map<SqlKind, Permission> permissions = permissions(environment);
+            Account write = permissions.get(SqlKind.CHANGE) == Permission.DENY ? null : writeAccount(driver, passwords);
+            ConnectionConfig c = ConnectionConfig.create(name, environment, driver.name(), address.url, address.read, write, permissions);
+            SecureFiles.write(home.connectionConfig(name), c.toToml());
+            save(store.connection(name), passwords);
             t.print("");
             t.print("登録しました: " + home.display(home.connectionConfig(name)));
-            Doctor doctor = new Doctor(store, workerJar, t::print);
-            Doctor.Account result = doctor.check(name);
-            if (result == Doctor.Account.UNKNOWN && environment != Environment.PRODUCTION
-                    && t.confirm(write != null ? "読み取り用アカウントで書き込めないことを、使い捨ての表で試しますか"
-                            : "使い捨ての表で書き込めないことを試すために、表を作れるアカウントも登録しますか", false)) {
-                if (write == null) {
-                    write = account("書き込み用", passwords, 1);
-                    SecureFiles.write(home.connectionConfig(name), new ConnectionConfig(name, environment, driver.name(), url, read, write, c.permissions(), c.limits(), c.ownLimits(), c.properties()).toToml());
-                    save(store.connection(name), passwords);
-                }
-                result = doctor.writeTest(name, t) ? Doctor.Account.READ_ONLY : Doctor.Account.UNVERIFIED;
-            }
-            if (result == Doctor.Account.UNVERIFIED || result == Doctor.Account.UNKNOWN) offerUnverified(name);
+            Doctor.Account result = verify(c, passwords);
             t.print("");
             t.print(result == Doctor.Account.FAILED ? "登録は残してあります。直した後に dbmcp doctor " + name + " で確かめてください"
                     : "使えるようになりました。Claude Codeの再起動は要りません");
-        } finally {
-            for (char[] p : passwords) if (p != null) Arrays.fill(p, '\0');
         }
+    }
+
+    private record Address(String url, Account read) {}
+
+    private Address address(DriverConfig driver, Passwords passwords) {
+        if (driver.profile().equals("sqlite"))
+            return new Address("jdbc:sqlite:" + sqliteFile(t.ask("DBのファイルの場所", null, Connections::sqliteProblem)), new Account("", SecretKind.NONE, List.of(), false));
+        String example = Catalog.ALL.stream().filter(c -> c.driverClass().equals(driver.driverClass())).map(Catalog::urlExample).findFirst().orElse("jdbc:…");
+        String url = t.ask("接続URL（例: " + example + "）", null, x -> {
+            if (!x.startsWith("jdbc:")) return "jdbc: で始めてください";
+            if (x.matches("(?i)jdbc:h2:.*\\.mv\\.db(;.*)?")) return "H2のURLでは、最後の .mv.db を外してください";
+            List<String> p = ConnectionConfig.urlProblems(x);
+            return p.isEmpty() ? null : p.getFirst().replaceFirst("。.*", "") + "。この後で別に尋ねるので、URLからは外してください";
+        });
+        t.print("読み取り用のアカウントを登録します。SELECTだけを許したアカウントなら、確認なしで読めます。");
+        return new Address(url, account(Use.READ, passwords));
+    }
+
+    /** つないで確かめる。読み取り用アカウントで書き込めないかが分からなければ、確かめ方と扱い方を尋ねる。 */
+    private Doctor.Account verify(ConnectionConfig c, Passwords passwords) throws IOException, DbmcpException {
+        Doctor doctor = new Doctor(store, workerJar, t::print);
+        Doctor.Account result = doctor.check(c.name());
+        if (result == Doctor.Account.UNKNOWN && c.environment() != Environment.PRODUCTION
+                && t.confirm(c.write() != null ? "読み取り用アカウントで書き込めないことを、使い捨ての表で試しますか"
+                        : "使い捨ての表で書き込めないことを試すために、表を作れるアカウントも登録しますか", false)) {
+            if (c.write() == null) {
+                SecureFiles.write(home.connectionConfig(c.name()), c.withWrite(account(Use.WRITE, passwords), c.permissions()).toToml());
+                save(store.connection(c.name()), passwords);
+            }
+            result = doctor.writeTest(c.name(), t) ? Doctor.Account.READ_ONLY : Doctor.Account.UNVERIFIED;
+        }
+        if (result == Doctor.Account.UNVERIFIED || result == Doctor.Account.UNKNOWN) offerUnverified(c.name());
+        return result;
     }
 
     private static Path sqliteFile(String text) {
@@ -138,7 +150,8 @@ final class Connections {
         return d;
     }
 
-    private Account account(String label, char[][] passwords, int i) {
+    private Account account(Use use, Passwords passwords) {
+        String label = use.label;
         String user = t.ask(label + "のユーザー名（なければそのままEnter）", "", x -> null);
         int kind = t.choose(label + "のパスワード", List.of("ここで入力し、暗号化して保管する", "ほかのコマンドから取り出す（1Passwordなど）", "パスワードなし"), 0);
         if (kind == 1) {
@@ -152,7 +165,7 @@ final class Connections {
             return new Account(user, SecretKind.COMMAND, List.copyOf(command), false);
         }
         if (kind == 2) return new Account(user, SecretKind.NONE, List.of(), false);
-        passwords[i] = t.password(label + "のパスワード（画面には出ません）: ");
+        passwords.put(use, t.password(label + "のパスワード（画面には出ません）: "));
         return new Account(user, SecretKind.VAULT, List.of(), false);
     }
 
@@ -173,10 +186,10 @@ final class Connections {
         return Map.of(SqlKind.CHANGE, freely ? Permission.ALLOW : Permission.ASK, SqlKind.RISKY_CHANGE, Permission.ASK, SqlKind.SCHEMA, Permission.ASK);
     }
 
-    private Account writeAccount(DriverConfig driver, char[][] passwords) {
+    private Account writeAccount(DriverConfig driver, Passwords passwords) {
         if (driver.profile().equals("sqlite")) return new Account("", SecretKind.NONE, List.of(), false);
         t.print("書き込み用のアカウントを登録します。変えてよい表だけに権限を絞ったアカウントをすすめます。");
-        return account("書き込み用", passwords, 1);
+        return account(Use.WRITE, passwords);
     }
 
     /** 登録済みの接続先に、書き込み用のアカウントを足す。人が書いたコメントや上限を残すため、ファイルの一部だけを直す。 */
@@ -189,15 +202,14 @@ final class Connections {
         if (c.environment() == Environment.PRODUCTION)
             throw new Stop("環境が本番なので、このコマンドでは書き込みを用意しません。\nそれでも書き込むなら、" + home.display(file)
                     + " に [write] を足し、[permissions] を直してから、dbmcp connection approve " + name + " を実行してください");
-        char[][] passwords = new char[2][];
-        try {
+        try (Passwords passwords = new Passwords()) {
             Account write = c.write();
             if (write == null) write = writeAccount(e.driver(), passwords);
             else t.print("書き込み用のアカウントは登録済みです。権限だけを直します。");
             int n = t.choose("書き込みの権限", List.of(FREELY, CAREFULLY, "今のまま変えない"), 0);
             Map<SqlKind, Permission> permissions = new EnumMap<>(c.permissions());
             if (n < 2) permissions.putAll(writing(n == 0));
-            ConnectionConfig wanted = new ConnectionConfig(name, c.environment(), c.driver(), c.url(), c.read(), write, permissions, c.limits(), c.ownLimits(), c.properties());
+            ConnectionConfig wanted = c.withWrite(write, permissions);
             String before = Files.readString(file);
             boolean kept = false;
             SecureFiles.write(file, withWrite(before, c, wanted));
@@ -222,8 +234,6 @@ final class Connections {
             } finally {
                 if (!kept) SecureFiles.write(file, before);
             }
-        } finally {
-            for (char[] p : passwords) if (p != null) Arrays.fill(p, '\0');
         }
         t.print("登録しました。Claude Codeの再起動は要りません");
         new Doctor(store, workerJar, t::print).check(name);
@@ -261,19 +271,17 @@ final class Connections {
         if (!t.confirm("書き込めるかもしれないアカウントのまま、確認なしで読めるようにしますか", false)) return;
         ConnectionConfig c = store.connection(name).config();
         Account r = new Account(c.read().user(), c.read().secret(), c.read().command(), true);
-        SecureFiles.write(home.connectionConfig(name), new ConnectionConfig(c.name(), c.environment(), c.driver(), c.url(), r, c.write(),
-                c.permissions(), c.limits(), c.ownLimits(), c.properties()).toToml());
+        SecureFiles.write(home.connectionConfig(name), c.withRead(r).toToml());
         new Approvals(home).approve(key(), store.connection(name));
         t.print("allow_unverified = true にしました");
     }
 
     private Key key() throws IOException, DbmcpException { return Key.loadOrCreate(store.settings().keyFile()); }
 
-    private void save(Entry e, char[][] passwords) throws IOException, DbmcpException {
+    private void save(Entry e, Passwords passwords) throws IOException, DbmcpException {
         Key key = key();
         Vault vault = new Vault(home);
-        if (passwords[0] != null) vault.put(key, e.config(), Use.READ, passwords[0]);
-        if (passwords[1] != null) vault.put(key, e.config(), Use.WRITE, passwords[1]);
+        for (var p : passwords.values.entrySet()) vault.put(key, e.config(), p.getKey(), p.getValue());
         new Approvals(home).approve(key, e);
     }
 
@@ -324,7 +332,7 @@ final class Connections {
     private void enter(Entry e, Use use) throws IOException, DbmcpException {
         // 送り先を見てから入力できるようにする。
         t.print("送り先: " + e.config().url());
-        char[] p = t.password((use == Use.READ ? "読み取り用" : "書き込み用") + "（" + e.config().account(use).user() + "）のパスワード（画面には出ません）: ");
+        char[] p = t.password(use.label + "（" + e.config().account(use).user() + "）のパスワード（画面には出ません）: ");
         try {
             new Vault(home).put(key(), e.config(), use, p);
         } finally {

@@ -105,6 +105,16 @@ class SqlClassifierTest {
         assertNotNull(multi);
     }
 
+    /** SQL Serverは、; がなくても次の文を続けて実行する。 */
+    @Test void statementsWithoutSemicolons() {
+        refused(ErrorCode.UNCLASSIFIED, UNKNOWN, "SELECT 1 EXEC sp_x", "SELECT * FROM t EXECUTE ('x')", "UPDATE t SET a = 1 WHERE b = 2 COMMIT", "DELETE FROM t WHERE a = 1 ROLLBACK", "SELECT 1 SHUTDOWN",
+                "INSERT INTO t VALUES (1) DROP TABLE u", "INSERT INTO t VALUES (1) DELETE FROM u", "TRUNCATE TABLE t DROP TABLE u", "CREATE TABLE x (a int) DROP TABLE t", "DROP TABLE x DELETE FROM t",
+                "ALTER TABLE t ADD c int GRANT SELECT ON t TO u", "WITH a AS (SELECT 1) SELECT * FROM a EXEC p", "DROP TABLE a CREATE TABLE b (id int)", "UPDATE t SET a = 1 WHERE b = 2 DBCC CHECKDB");
+        is(SCHEMA, UNKNOWN, "CREATE TABLE a (b int REFERENCES c ON DELETE CASCADE ON UPDATE SET NULL)", "ALTER TABLE t DROP COLUMN c", "ALTER TABLE t ALTER COLUMN c int", "ALTER TABLE t DROP CONSTRAINT k",
+                "ALTER TABLE t ADD CONSTRAINT k FOREIGN KEY (a) REFERENCES c ON DELETE CASCADE", "CREATE OR REPLACE VIEW v AS SELECT 1");
+        is(READ, UNKNOWN, "SELECT 'EXEC p'", "SELECT \"commit\" FROM t");
+    }
+
     @Test void sqliteAndH2() {
         is(READ, SQLITE, "SELECT [a;b], `c;d` FROM t", "SELECT 'C:\\'", "SELECT * FROM pragma_table_info('t')", "EXPLAIN QUERY PLAN SELECT 1", "SELECT a FROM t WHERE a GLOB '*'");
         refused(ErrorCode.UNCLASSIFIED, SQLITE, "PRAGMA table_info(t)", "VACUUM INTO 'x'", "ATTACH 'x' AS y", "DETACH y", "REINDEX", "ANALYZE", "WITH a AS (SELECT 1) REPLACE INTO t SELECT * FROM a");

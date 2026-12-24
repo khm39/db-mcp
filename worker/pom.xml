@@ -1,6 +1,6 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
-  <parent><groupId>dbmcp</groupId><artifactId>dbmcp-parent</artifactId><version>0.2.0</version></parent>
+  <parent><groupId>dbmcp</groupId><artifactId>dbmcp-parent</artifactId><version>0.3.0</version></parent>
   <artifactId>dbmcp-worker</artifactId>
   <dependencies>
     <dependency><groupId>dbmcp</groupId><artifactId>dbmcp-wire</artifactId></dependency>

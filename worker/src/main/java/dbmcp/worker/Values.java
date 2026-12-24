@@ -68,6 +68,15 @@ final class Values {
         return r;
     }
 
+    /** 続きの行を足す。all がなければ part をそのまま返す。 */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> merge(Map<String, Object> all, Map<String, Object> part) {
+        if (all == null) return part;
+        ((List<Object>) all.get("rows")).addAll((List<Object>) part.get("rows"));
+        if (part.get("truncatedBy") != null) all.put("truncatedBy", part.get("truncatedBy"));
+        return all;
+    }
+
     /** 値そのものの型で決める。列の型は当てにならない製品で使う。 */
     private static Object value(Object o, int maxChars) {
         return switch (o) {

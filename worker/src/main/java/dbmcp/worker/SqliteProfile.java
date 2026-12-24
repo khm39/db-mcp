@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /** アカウントのないDB。ファイルを読み取り専用で開くことで、書き込みを防ぐ。 */
 final class SqliteProfile extends Profile {
@@ -36,6 +38,20 @@ final class SqliteProfile extends Profile {
     @Override Change.Reversible reversible(Connection c) { return new Change.Reversible(true, true, true); }
 
     @Override long touchedRows(Connection c) throws SQLException { return Long.parseLong(one(c, "SELECT total_changes()")); }
+
+    /** 残っている表の名前。書き込みのトランザクションの間は、ほかの人は何も変えられない。 */
+    @Override Set<String> emptiedMark(Connection c, String kind) throws SQLException {
+        return new TreeSet<>(list(c, "SELECT name FROM sqlite_schema WHERE type = 'table'"));
+    }
+
+    @Override List<Emptied.Table> emptiedTables(Connection c, Set<String> mark) throws SQLException {
+        Set<String> gone = emptiedMark(c, "schema");
+        gone.removeAll(mark);
+        return gone.stream().map(name -> {
+            String quoted = '"' + name.replace("\"", "\"\"") + '"';
+            return new Emptied.Table(quoted, quoted);
+        }).toList();
+    }
 
     @Override boolean driverKeys(Connection c) { return false; }
 

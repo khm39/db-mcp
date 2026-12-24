@@ -9,9 +9,9 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
-/** config/connections/<名前>.toml */
+/** config/connections/<名前>.toml。keepChanges は、変更のパラメータと変更前の行をファイルに残すか。 */
 public record ConnectionConfig(String name, Environment environment, String driver, String url, Account read, Account write,
-        Map<SqlKind, Permission> permissions, Limits limits, Map<String, String> ownLimits, Map<String, String> properties) {
+        Map<SqlKind, Permission> permissions, Limits limits, Map<String, String> ownLimits, boolean keepChanges, Map<String, String> properties) {
 
     public static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,62}");
     private static final Pattern SECRET_NAME = Pattern.compile("(?i)password|passwd|pwd|passphrase|secret|token|credential|api_?key");
@@ -41,16 +41,35 @@ public record ConnectionConfig(String name, Environment environment, String driv
         }
     }
 
-    public enum Use { READ, WRITE;
+    public enum Use {
+        READ("読み取り用"), WRITE("書き込み用");
+
+        public final String label;
+
+        Use(String label) { this.label = label; }
+
         public String key() { return name().toLowerCase(java.util.Locale.ROOT); }
     }
 
     public Account account(Use use) { return use == Use.READ ? read : write; }
 
+    /** 新しく登録する接続先。書いていない設定は初めの値になる。 */
+    public static ConnectionConfig create(String name, Environment environment, String driver, String url, Account read, Account write, Map<SqlKind, Permission> permissions) {
+        return new ConnectionConfig(name, environment, driver, url, read, write, permissions, Limits.DEFAULT, Map.of(), true, Map.of());
+    }
+
+    public ConnectionConfig withRead(Account account) {
+        return new ConnectionConfig(name, environment, driver, url, account, write, permissions, limits, ownLimits, keepChanges, properties);
+    }
+
+    public ConnectionConfig withWrite(Account account, Map<SqlKind, Permission> newPermissions) {
+        return new ConnectionConfig(name, environment, driver, url, read, account, newPermissions, limits, ownLimits, keepChanges, properties);
+    }
+
     static ConnectionConfig read(Path file, String name, Limits base, List<String> problems) {
         Toml t = Toml.read(file, problems);
         if (!problems.isEmpty()) return null;
-        t.allow("name", "environment", "driver", "url", "read", "write", "permissions", "limits", "properties");
+        t.allow("name", "environment", "driver", "url", "read", "write", "permissions", "limits", "log", "properties");
         if (!t.required("name").equals(name)) problems.add("name がファイル名と違います");
         if (!NAME.matcher(name).matches()) problems.add("名前に使えるのは英数字と - と _ だけです（63文字まで）");
         if (!t.has("environment")) problems.add("必要な項目がありません: environment");
@@ -68,9 +87,11 @@ public record ConnectionConfig(String name, Environment environment, String driv
         p.allow("read", "change", "risky_change", "schema");
         for (SqlKind k : SqlKind.values())
             permissions.put(k, p.choice(k.key, Permission.class, k == SqlKind.READ ? Permission.ALLOW : Permission.DENY));
+        Toml log = t.table("log");
+        log.allow("keep_changes");
         return new ConnectionConfig(name, t.choice("environment", Environment.class, Environment.PRODUCTION), t.required("driver"), url,
                 Account.read(t.table("read"), true), t.has("write") ? Account.read(t.table("write"), false) : null,
-                permissions, Limits.read(t.table("limits"), base), t.table("limits").strings(), properties);
+                permissions, Limits.read(t.table("limits"), base), t.table("limits").strings(), log.bool("keep_changes", true), properties);
     }
 
     public static List<String> urlProblems(String url) {
@@ -92,6 +113,8 @@ public record ConnectionConfig(String name, Environment environment, String driv
         permissions.forEach((k, v) -> p.put(k.key, v.key()));
         m.put("permissions", p);
         m.put("limits", new TreeMap<>(ownLimits));
+        // 初めの値のときは書かない。この項目がなかった版で承認した設定を、そのまま使えるようにするため。
+        if (!keepChanges) m.put("log", Map.of("keep_changes", false));
         m.put("properties", new TreeMap<>(properties));
         m.put("driver", driver);
         m.put("driverConfig", driverConfig.canonical());
@@ -109,6 +132,7 @@ public record ConnectionConfig(String name, Environment environment, String driv
         if (write != null) b.append('\n').append(writeToml());
         b.append("\n[permissions]                # allow / ask / deny\n");
         permissions.forEach((k, v) -> b.append(k.key).append(" = ").append(Toml.quote(v.key())).append('\n'));
+        if (!keepChanges) b.append("\n[log]\nkeep_changes = false        # 変更のパラメータと、変更前の行を残さない\n");
         if (!properties.isEmpty()) {
             b.append("\n[properties]\n");
             properties.forEach((k, v) -> b.append(Toml.quote(k)).append(" = ").append(Toml.quote(v)).append('\n'));

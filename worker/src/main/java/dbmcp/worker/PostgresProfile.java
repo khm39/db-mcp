@@ -4,11 +4,14 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 final class PostgresProfile extends Profile {
     /** 自分と、所属するすべてのロール。NOINHERITでも SET ROLE で使えるので、1つずつ調べる。 */
@@ -72,6 +75,43 @@ final class PostgresProfile extends Profile {
         String n = one(c, "SELECT COALESCE(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint FROM pg_catalog.pg_stat_xact_user_tables"
                 + " WHERE pg_catalog.current_setting('track_counts') = 'on' HAVING pg_catalog.current_setting('track_counts') = 'on'");
         return n == null ? -1 : Long.parseLong(n);
+    }
+
+    @Override String lockRows() { return " FOR UPDATE"; }
+
+    /** TRUNCATEとDROPは、CASCADEで広がった先も含めて、表をほかの誰も使えない形でロックする。DROPした表は、一覧から消えている。 */
+    @Override Set<String> emptiedMark(Connection c, String kind) throws SQLException {
+        return new TreeSet<>(list(c, "SELECT DISTINCT l.relation::text FROM pg_catalog.pg_locks l LEFT JOIN pg_catalog.pg_class r ON r.oid = l.relation"
+                + " WHERE l.pid = pg_catalog.pg_backend_pid() AND l.locktype = 'relation' AND l.granted AND l.mode = 'AccessExclusiveLock'"
+                + " AND " + (kind.equals("truncate") ? "r.relkind IN ('r', 'f')" : "r.oid IS NULL")));
+    }
+
+    @Override List<Emptied.Table> emptiedTables(Connection c, Set<String> mark) throws SQLException {
+        List<Emptied.Table> r = new ArrayList<>();
+        if (mark.isEmpty()) return r;
+        try (Statement s = c.createStatement(); Statement lock = c.createStatement();
+                ResultSet rs = s.executeQuery("SELECT c.oid::pg_catalog.regclass::text, c.relkind = 'r' AND pg_catalog.has_table_privilege(c.oid, 'SELECT')"
+                        + " AND pg_catalog.has_schema_privilege(c.relnamespace, 'USAGE') AND NOT pg_catalog.row_security_active(c.oid)"
+                        + " FROM pg_catalog.pg_class c WHERE c.oid IN (" + String.join(", ", mark) + ") AND c.relkind IN ('r', 'f') ORDER BY 1")) {
+            while (rs.next()) {
+                String name = rs.getString(1);
+                boolean readable = rs.getBoolean(2);
+                if (readable) lock.execute("LOCK TABLE ONLY " + name + " IN ACCESS EXCLUSIVE MODE");
+                r.add(new Emptied.Table(name, readable ? "ONLY " + name : null));
+            }
+        }
+        return r;
+    }
+
+    /** CASCADEで一緒に消えるものが2つ以上あると、その名前は詳細（DETAIL）にだけ入る。ドライバのクラスは、実行のときにしか見えない。 */
+    @Override String message(SQLWarning w) {
+        try {
+            Object server = w.getClass().getMethod("getServerErrorMessage").invoke(w);
+            Object detail = server == null ? null : server.getClass().getMethod("getDetail").invoke(server);
+            return super.message(w) + (detail == null ? "" : "\n" + detail);
+        } catch (ReflectiveOperationException e) {
+            return super.message(w);
+        }
     }
 
     @Override void checkConstraints(Connection c) throws SQLException {

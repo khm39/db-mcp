@@ -170,7 +170,7 @@ t.expect(r'\+ limits.max_rows = 5')
 t.answer('承認しますか.*: ', 'y')
 assert t.finish() == 0
 r = subprocess.run([dbmcp, 'doctor', 'dev-pg'], env=env, capture_output=True, text=True)
-assert r.returncode == 0, r.stdout
+assert r.returncode == 0 and 'おすすめ: Claude CodeのBashのサンドボックス' in r.stdout, r.stdout
 print(r.stdout)
 
 step('書き込めるようにする')

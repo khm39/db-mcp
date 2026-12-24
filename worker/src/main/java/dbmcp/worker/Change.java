@@ -1,18 +1,21 @@
 package dbmcp.worker;
 
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 変更を1文だけ実行し、件数を確かめてから確定する。見込みや上限に合わなければ取り消す。
- * 取り消せない変更（reversible が false）は、確かめずにそのまま実行する。
+ * 取り消せない変更（reversible が false）は、先に数えられる件数だけを確かめて、そのまま実行する。
  */
 final class Change {
     /** データの変更をどこまで取り消せるか。null は、製品からは分からないこと。 */
@@ -24,6 +27,14 @@ final class Change {
             m.put("schema", schema);
             return m;
         }
+
+        Boolean of(String kind) {
+            return switch (kind) {
+                case "data" -> data;
+                case "truncate" -> truncate;
+                default -> schema;
+            };
+        }
     }
 
     private final Session session;
@@ -31,83 +42,166 @@ final class Change {
     private final Connection c;
     private final Map<String, Object> request;
     private final boolean reversible;
-    /** data、truncate、schema のどれか。件数が分かるのは data だけ。 */
+    private final boolean commit;
+    /** data、truncate、schema のどれか。DBが件数を返すのは data だけ。 */
     private final String kind;
+    /** 同じSQLを繰り返すときのパラメータの組。1つもなければ、空の1組。 */
+    private final List<?> sets;
 
     private long changed;
+    private Long others;
+    private Emptied emptied;
     private final List<String> warnings = new ArrayList<>();
     private Map<String, Object> returned;
     private Map<String, Object> keys;
     private String keysProblem;
+    /** 変わる行を先に読んで分かったこと。そのまま答えに入れる。 */
+    private final Map<String, Object> matched = new LinkedHashMap<>();
 
     Change(Session session, Profile profile, Connection c, Map<String, Object> request) {
         this.session = session;
         this.profile = profile;
         this.c = c;
         this.request = request;
-        this.reversible = Boolean.TRUE.equals(request.get("reversible"));
+        this.reversible = flag("reversible");
+        this.commit = flag("commit");
         this.kind = (String) request.get("kind");
+        this.sets = request.get("parameterSets") instanceof List<?> l && !l.isEmpty() ? l : List.of(List.of());
     }
+
+    private boolean flag(String key) { return Boolean.TRUE.equals(request.get(key)); }
+
+    private Long limit(String key) { return request.get(key) instanceof Number n ? n.longValue() : null; }
 
     Map<String, Object> run() throws SQLException, Failure {
         begin();
-        long before = kind.equals("data") ? profile.touchedRows(c) : -1;
-        boolean wantsKeys = Boolean.TRUE.equals(request.get("generatedKeys"));
+        return reversible ? runReversible() : runIrreversible();
+    }
+
+    private Map<String, Object> runReversible() throws SQLException, Failure {
+        Set<String> trial = null;
+        if (flag("empties")) {
+            // 何が消えるかはDBに聞く。一度実行して、消えた表の印を取り、元に戻してから数える。
+            execute(false);
+            trial = profile.emptiedMark(c, kind);
+            restart();
+            List<Emptied.Table> tables = profile.emptiedTables(c, trial);
+            emptied = Emptied.count(session, c, tables);
+        }
+        readMatched();
+        long before = touched();
         try {
-            execute(wantsKeys);
+            execute(flag("generatedKeys"));
         } catch (SQLException e) {
             // 自動で付いた番号を取るには、表を読む権限も要る製品がある。番号をあきらめて、初めからやり直す。
-            if (!wantsKeys || !reversible || !"42501".equals(e.getSQLState())) throw e;
-            c.rollback();
-            begin();
-            before = profile.touchedRows(c);
+            if (!flag("generatedKeys") || !"42501".equals(e.getSQLState())) throw e;
+            restart();
+            before = touched();
             keysProblem = "書き込み用アカウントでこの表を読めないので、自動で付いた番号を取れませんでした";
             execute(false);
         }
-        if (reversible) profile.checkConstraints(c);
-        long after = before < 0 ? -1 : profile.touchedRows(c);
-        Long others = after < 0 ? null : Math.max(0, after - before - changed);
+        if (trial != null && !trial.equals(profile.emptiedMark(c, kind)))
+            throw new Failure("SQL_ERROR", "消える表が、数えている間に変わったので、取り消しました。もう一度実行してください");
+        profile.checkConstraints(c);
+        long after = touched();
+        others = before < 0 || after < 0 ? null : Math.max(0, after - before - changed);
 
-        String stopped = null;
-        boolean commit = Boolean.TRUE.equals(request.get("commit"));
-        if (reversible && kind.equals("data")) {
-            if (request.get("expectedRows") instanceof Number n && n.longValue() != changed) stopped = "expected";
-            else if (request.get("maxChangedRows") instanceof Number n && changed + (others == null ? 0 : others) > n.longValue()) stopped = "limit";
-        }
-        boolean committed = !reversible;
-        if (reversible && commit && stopped == null) {
-            commit();
-            committed = true;
-        } else if (reversible) {
+        String stopped = reasonToStop();
+        boolean committed = commit && stopped == null;
+        if (committed) commit();
+        else {
             c.rollback();
             String left = profile.rollbackProblem(c);
             if (left != null) warnings.add(left);
         }
+        return reply(committed, stopped);
+    }
+
+    private Map<String, Object> runIrreversible() throws SQLException, Failure {
+        if (flag("empties")) emptied = Emptied.countNamed(session, c, (List<?>) request.get("emptiedNames"));
+        String stopped = reasonToStop();
+        if (!commit || stopped != null) return reply(false, stopped);
+        readMatched();
+        execute(flag("generatedKeys"));
+        return reply(true, null);
+    }
+
+    /** 確定してはいけない理由。なければ null。取り消せない変更では、実行の前に分かることだけを調べる。 */
+    private String reasonToStop() {
+        Long expected = limit("expectedRows"), max = limit("maxChangedRows");
+        Long approvedOthers = limit("approvedOtherRows"), approvedEmptied = limit("approvedEmptiedRows");
+        if (reversible && kind.equals("data") && expected != null && expected != changed) return "expected";
+        if (emptied != null && emptied.rows() == null) return commit && !flag("unknownIsApproved") ? "unknown" : null;
+        long all = changed + (others == null ? 0 : others) + (emptied == null ? 0 : emptied.rows());
+        if (max != null && all > max) return "limit";
+        if (approvedOthers != null && others != null && !approvedOthers.equals(others)) return "approved";
+        if (approvedEmptied != null && emptied != null && !approvedEmptied.equals(emptied.rows())) return "approved";
+        return null;
+    }
+
+    private Map<String, Object> reply(boolean committed, String stopped) {
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("committed", committed);
         r.put("stopped", stopped);
-        r.put("changedRows", kind.equals("data") ? changed : null);
+        if (kind.equals("data")) r.put("changedRows", changed);
         r.put("otherRows", others);
+        if (emptied != null) {
+            r.put("emptiedRows", emptied.rows());
+            r.put("emptiedTables", emptied.tables() == null ? null : emptied.tables().stream().limit(20).toList());
+        }
         r.put("warnings", warnings.stream().distinct().limit(10).map(w -> Values.cut(session.hideSecrets(w), 500)).toList());
         r.put("returned", returned);
         r.put("generatedKeys", keys);
         r.put("generatedKeysProblem", keysProblem);
+        r.putAll(matched);
         return r;
     }
+
+    // ---- 実行の前と後 ----
 
     private void begin() throws SQLException, Failure {
         c.setAutoCommit(!reversible);
         profile.beginWrite(c);
-        if (!reversible) return;
         // 許可を決めた後で表の作りが変わっていれば、取り消せるつもりで実行してしまう。
-        Reversible now = profile.reversible(c);
-        Boolean can = switch (kind) {
-            case "data" -> now.data;
-            case "truncate" -> now.truncate;
-            default -> now.schema;
-        };
-        if (Boolean.FALSE.equals(can)) throw new Failure("PREVIEW_UNAVAILABLE", "この変更は、取り消せると確かめられません");
+        if (reversible && Boolean.FALSE.equals(profile.reversible(c).of(kind)))
+            throw new Failure("PREVIEW_UNAVAILABLE", "この変更は、取り消せると確かめられません");
     }
+
+    private void restart() throws SQLException, Failure {
+        c.rollback();
+        begin();
+    }
+
+    private long touched() throws SQLException { return kind.equals("data") ? profile.touchedRows(c) : -1; }
+
+    private void readMatched() throws SQLException, Failure {
+        if (!(request.get("matched") instanceof Map<?, ?> m)) return;
+        MatchedRows rows = new MatchedRows(session, profile, c, m);
+        if (request.get("sampleRows") instanceof Integer n && n > 0)
+            matched.put("sample", rows.sample(sets, n, (Integer) request.get("maxBytes"), (Integer) request.get("maxValueChars")));
+        // 上限を超える分は、どうせ確定しないので読まない。
+        if (request.get("valuesFile") instanceof String file) matched.putAll(rows.save(sets, (Integer) request.get("maxChangedRows"), Path.of(file)));
+    }
+
+    private void commit() throws SQLException, Failure {
+        session.beforeCommit();
+        try {
+            c.commit();
+        } catch (SQLException e) {
+            // 接続が生きていれば、DBが確定を断ったと分かる。切れていれば、確定の前か後かは分からない。
+            boolean alive;
+            try {
+                alive = c.isValid(2);
+            } catch (SQLException | RuntimeException | AbstractMethodError x) {
+                alive = false;
+            }
+            if (alive) throw e;
+            Failure f = session.sqlFailure(e);
+            throw new Failure("OUTCOME_UNKNOWN", "確定の途中で接続が切れました: " + f.getMessage(), f.sqlState, f.vendorCode);
+        }
+    }
+
+    // ---- 1文の実行 ----
 
     private void execute(boolean wantsKeys) throws SQLException, Failure {
         changed = 0;
@@ -115,7 +209,6 @@ final class Change {
         keys = null;
         warnings.clear();
         String sql = (String) request.get("sql");
-        List<?> sets = request.get("parameterSets") instanceof List<?> l && !l.isEmpty() ? l : List.of(List.of());
         boolean ask = wantsKeys && profile.driverKeys(c);
         try (PreparedStatement s = ask ? c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS) : c.prepareStatement(sql)) {
             session.running(s);
@@ -138,20 +231,19 @@ final class Change {
         long n;
         if (s.execute()) {
             // RETURNING の行。DBが変えた行と、同じ数だけ返る。
-            if (!Boolean.TRUE.equals(request.get("returning")) && reversible)
-                throw new Failure("SQL_ERROR", "行を返すSQLとは判定していなかったので、取り消しました");
+            if (!flag("returning") && reversible) throw new Failure("SQL_ERROR", "行を返すSQLとは判定していなかったので、取り消しました");
             try (ResultSet rs = s.getResultSet()) {
-                n = read(rs);
+                n = readReturned(rs);
             }
         } else {
             n = updateCount(s);
         }
         if (n > 0) changed += n;
         if (warnings.size() < 10) warnings.addAll(profile.warnings(c, s));
-        if (wantsKeys && n > 0) keys(s, n);
+        if (wantsKeys && n > 0) readKeys(s, n);
     }
 
-    private long read(ResultSet rs) throws SQLException {
+    private long readReturned(ResultSet rs) throws SQLException {
         int room = (Integer) request.get("maxRows") - (returned == null ? 0 : ((List<?>) returned.get("rows")).size());
         Map<String, Object> part = Values.read(rs, Math.max(0, room), (Integer) request.get("maxBytes"), (Integer) request.get("maxValueChars"), profile.typedByValue());
         long n = ((List<?>) part.get("rows")).size();
@@ -159,11 +251,11 @@ final class Change {
             n++; // 打ち切りを決めた行も、もう読んでいる
             while (rs.next()) n++;
         }
-        returned = merge(returned, part);
+        returned = Values.merge(returned, part);
         return n;
     }
 
-    private void keys(PreparedStatement s, long n) throws SQLException {
+    private void readKeys(PreparedStatement s, long n) {
         Map<String, Object> part;
         try {
             part = profile.generatedKeys(c, s, n);
@@ -172,40 +264,14 @@ final class Change {
             part = null;
         }
         if (part == null) keysProblem = "このドライバからは、自動で付いた番号を取れませんでした";
-        else keys = merge(keys, part);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> merge(Map<String, Object> all, Map<String, Object> part) {
-        if (all == null) return part;
-        ((List<Object>) all.get("rows")).addAll((List<Object>) part.get("rows"));
-        if (part.get("truncatedBy") != null) all.put("truncatedBy", part.get("truncatedBy"));
-        return all;
+        else keys = Values.merge(keys, part);
     }
 
     static long updateCount(Statement s) throws SQLException {
         try {
             return s.getLargeUpdateCount();
-        } catch (UnsupportedOperationException | AbstractMethodError | java.sql.SQLFeatureNotSupportedException e) {
+        } catch (UnsupportedOperationException | AbstractMethodError | SQLFeatureNotSupportedException e) {
             return s.getUpdateCount();
-        }
-    }
-
-    private void commit() throws SQLException, Failure {
-        session.beforeCommit();
-        try {
-            c.commit();
-        } catch (SQLException e) {
-            // 接続が生きていれば、DBが確定を断ったと分かる。切れていれば、確定の前か後かは分からない。
-            boolean alive;
-            try {
-                alive = c.isValid(2);
-            } catch (SQLException | RuntimeException | AbstractMethodError x) {
-                alive = false;
-            }
-            if (alive) throw e;
-            Failure f = session.sqlFailure(e);
-            throw new Failure("OUTCOME_UNKNOWN", "確定の途中で接続が切れました: " + f.getMessage(), f.sqlState, f.vendorCode);
         }
     }
 }

@@ -162,12 +162,4 @@ final class MysqlProfile extends Profile {
         }
         return null;
     }
-
-    private static List<String> list(Connection c, String sql) throws SQLException {
-        List<String> r = new ArrayList<>();
-        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
-            while (rs.next()) r.add(rs.getString(1));
-        }
-        return r;
-    }
 }

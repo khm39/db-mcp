@@ -2,13 +2,13 @@ package dbmcp.core.service;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dbmcp.core.Cancellation;
 import dbmcp.core.DbmcpException;
 import dbmcp.core.ErrorCode;
 import dbmcp.core.config.Approvals;
 import dbmcp.core.config.ConfigStore.Entry;
 import dbmcp.core.config.TestHome;
 import dbmcp.core.service.Approver.Answer;
-import dbmcp.core.service.Service.Caller;
 import dbmcp.core.worker.TestDb;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,7 +64,7 @@ class ServiceTest {
 
     @AfterEach void stop() { if (s != null) s.close(); }
 
-    Caller caller(String session) { return new Caller("test", session, approver); }
+    Caller caller(String session) { return new Caller("test", session, approver, new Cancellation()); }
 
     Map<String, Object> query(String connection, String session, String sql) throws DbmcpException {
         return s.query(caller(session), connection, sql, List.of(), null);
@@ -118,6 +118,14 @@ class ServiceTest {
         Map<String, Object> one = query("pg", null, "SELECT " + columns);
         assertEquals(1, ((List<?>) one.get("rows")).size());
         assertTrue(dbmcp.wire.Frames.JSON.writeValueAsString(one).length() <= 20_000);
+    }
+
+    @Test void heldResultsBelongToTheConversation() throws Exception {
+        Map<String, Object> r = query("pg", "S1", "SELECT id FROM orders");
+        String id = (String) r.get("resultSetId");
+        assertEquals(ErrorCode.RESULT_EXPIRED, fails(() -> s.fetch(caller("S2"), id, 100)));
+        assertEquals(ErrorCode.RESULT_EXPIRED, fails(() -> s.fetch(caller(null), id, 100)));
+        assertEquals("[101]", ((List<?>) s.fetch(caller("S1"), id, 100).get("rows")).getFirst().toString().replaceAll("\\d+", "101"));
     }
 
     @Test void refusesEverythingButReads() throws Exception {
@@ -237,7 +245,7 @@ class ServiceTest {
                 }
                 return Answer.ONCE;
             }
-        });
+        }, new Cancellation());
         assertEquals(ErrorCode.CONFIG_CHANGED, fails(() -> s.query(sneaky, "ask", "SELECT 1", List.of(), null)));
     }
 

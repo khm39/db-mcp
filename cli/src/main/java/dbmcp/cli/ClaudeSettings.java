@@ -5,6 +5,7 @@ import java.util.List;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.util.DefaultIndenter;
 import tools.jackson.core.util.DefaultPrettyPrinter;
+import tools.jackson.core.util.Separators;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -58,13 +59,10 @@ final class ClaudeSettings {
         }
     }
 
-    boolean hooksDisabled() { return root.path("disableAllHooks").asBoolean(false); }
-
     String text() {
         DefaultIndenter indent = new DefaultIndenter("  ", "\n");
         return JSON.writer().with(new DefaultPrettyPrinter().withObjectIndenter(indent).withArrayIndenter(indent)
-                .withSeparators(tools.jackson.core.util.Separators.createDefaultInstance()
-                        .withObjectNameValueSpacing(tools.jackson.core.util.Separators.Spacing.AFTER))).writeValueAsString(root) + "\n";
+                .withSeparators(Separators.createDefaultInstance().withObjectNameValueSpacing(Separators.Spacing.AFTER))).writeValueAsString(root) + "\n";
     }
 
     private static ObjectNode object(ObjectNode parent, String key) throws UnusableException {
