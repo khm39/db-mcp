@@ -64,7 +64,7 @@ It shows you the changes first and writes them only after you confirm. It keeps 
 ~/.db-mcp/bin/db-mcp connection add
 ```
 
-Answer the prompts. If the JDBC driver is missing, DB MCP offers to download it. Then check the connection, using the name you gave it:
+Answer the prompts, or [pass the values as arguments](docs/connections.md#passing-values-as-arguments). If the JDBC driver is missing, DB MCP offers to download it. Then check the connection, using the name you gave it:
 
 ```
 ~/.db-mcp/bin/db-mcp doctor dev-pg

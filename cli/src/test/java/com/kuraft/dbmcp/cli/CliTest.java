@@ -40,13 +40,17 @@ class CliTest {
         }
     }
 
-    @Test void mistakesAreExplained() {
+    @Test void mistakesAreExplained() throws Exception {
         wrong("知らない指定です: conection", "", "conection", "list");
         wrong("知らない指定です: --dat", " log", "log", "--dat", "2026-12-24");
         wrong("足りない指定があります: <名前>", " connection write", "connection", "write");
         wrong("足りない指定があります: --connection", " log", "log", "--connection");
         wrong("足りない指定があります: <jar>", " driver add", "driver", "add");
         wrong("値の形が違います: --date 昨日", " log", "log", "--date", "昨日");
+        wrong("値の形が違います: --environment prod\n使える値: development、staging、production", " connection add", "connection", "add", "--environment", "prod");
+        wrong("知らない指定です: --password", " connection add", "connection", "add", "--password", "x");
+        Path values = Files.writeString(dir.resolve("values"), "--check");
+        wrong("知らない指定です: @" + values, " setup", "setup", "@" + values);
         wrong("一緒には使えない指定があります", " setup", "setup", "--check", "--remove");
         wrong("続くコマンドを指定してください", " driver", "driver");
         assertFalse(Files.exists(dir.resolve("home")), "間違えたときは何も作らない");

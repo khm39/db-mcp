@@ -6,7 +6,7 @@ DB MCP's own messages, prompts and forms are in Japanese. This page quotes them 
 
 ## Turning it on
 
-`db-mcp connection write NAME` registers an account for writing and its permissions. You can also register them when you add the connection. You can change the permission for each kind of change in `~/.db-mcp/config/connections/NAME.toml`.
+`db-mcp connection write NAME` registers an account for writing and its permissions. You can also register them when you add the connection. As an argument, `--permissions write-freely` allows data changes without confirmation, and `write-carefully` confirms them. You can change the permission for each kind of change in `~/.db-mcp/config/connections/NAME.toml`.
 
 | Kind | Setting | Examples | If you choose "データの変更は確認なし" (no confirmation for data changes) |
 |---|---|---|---|
