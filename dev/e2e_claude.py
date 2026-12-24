@@ -8,7 +8,7 @@ WORK = tempfile.mkdtemp(prefix='db-mcp-claude-')
 HOME = WORK + '/home'
 PROJECT = WORK + '/proj'
 CONNECTIONS = pathlib.Path(HOME, '.db-mcp/config/connections')
-DBMCP = HOME + '/.db-mcp/bin/db-mcp'
+DB_MCP = HOME + '/.db-mcp/bin/db-mcp'
 ENV = {'PATH': os.environ['PATH'], 'HOME': HOME, 'LANG': 'C.UTF-8', 'TERM': 'xterm', 'JAVA_TOOL_OPTIONS': '-Duser.home=' + HOME}
 # フォームの選択肢まで下がるキー
 PICK = {'once': [], 'session': ['Down'], 'deny': ['Down', 'Down']}
@@ -98,7 +98,7 @@ def database():
     return container, 'jdbc:postgresql://127.0.0.1:%s/shop' % docker('port', container, '5432').splitlines()[0].rsplit(':', 1)[1]
 
 
-def dbmcp(*args): return Tty([DBMCP, *args], ENV)
+def db_mcp(*args): return Tty([DB_MCP, *args], ENV)
 
 
 def done(t):
@@ -111,7 +111,7 @@ def connection(name, permission):
     text, n = re.subn(r'^(read|change) = "\w+"', r'\1 = "%s"' % permission, text, flags=re.M)
     assert n == 2, text
     (CONNECTIONS / (name + '.toml')).write_text(text)
-    t = dbmcp('connection', 'approve', name)
+    t = db_mcp('connection', 'approve', name)
     t.answer('承認しますか.*: ', 'y')
     t.answer('画面には出ません）: ', 'ro-secret-pw')
     t.answer('画面には出ません）: ', 'rw-secret-pw')
@@ -123,10 +123,10 @@ def install(url):
     t = Tty(['java', '-jar', JAR, 'setup'], ENV)
     t.answer('行いますか', '')
     done(t)
-    t = dbmcp('driver', 'add', DRIVER)
+    t = db_mcp('driver', 'add', DRIVER)
     t.answer('ドライバの名前.*: ', 'postgresql')
     done(t)
-    t = dbmcp('connection', 'add')
+    t = db_mcp('connection', 'add')
     t.answer('名前（.*: ', 'dev-pg')
     t.answer('番号: ', '1')
     t.answer('番号: ', t.expect(r'(\d+)\. postgresql（登録済み）').group(1))
