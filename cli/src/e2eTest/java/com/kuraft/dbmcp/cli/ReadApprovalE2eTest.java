@@ -85,7 +85,7 @@ class ReadApprovalE2eTest {
         Path file = home.connectionFile("dev-pg");
         Files.writeString(file, Files.readString(file).replace("\nread = \"allow\"", "\nread = \"ask\""));
         server.fails("CONFIG_CHANGED", TOOL, SELECT);
-        try (Tty t = home.dbmcp("connection", "approve", "dev-pg")) {
+        try (Tty t = home.dbmcp("connection", "review", "dev-pg")) {
             t.answer("承認しますか.*: ", "y");
             t.finish(0);
         }

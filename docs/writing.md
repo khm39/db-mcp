@@ -35,5 +35,5 @@ DB MCP's own messages, prompts and forms are in Japanese. This page quotes them 
 
 ## What is not allowed
 
-- For production connections, writing is denied by default and cannot be enabled with a command. It works only after you edit the settings file by hand and approve it with `db-mcp connection approve NAME`.
+- For production connections, writing is denied by default and cannot be enabled with a command. It works only after you edit the settings file by hand and confirm the changes with `db-mcp connection review NAME`.
 - You cannot use a statement that contains two or more changes, procedure calls, GRANT, or BEGIN and COMMIT. CREATE TRIGGER on SQLite and CREATE INDEX CONCURRENTLY on PostgreSQL are not available either.

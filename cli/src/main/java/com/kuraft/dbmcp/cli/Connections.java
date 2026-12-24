@@ -201,7 +201,7 @@ final class Connections {
         Path file = home.connectionConfig(name);
         if (c.environment() == Environment.PRODUCTION)
             throw new Stop("環境が本番なので、このコマンドでは書き込みを用意しません。\nそれでも書き込むなら、" + home.display(file)
-                    + " に [write] を足し、[permissions] を直してから、db-mcp connection approve " + name + " を実行してください");
+                    + " に [write] を足し、[permissions] を直してから、db-mcp connection review " + name + " を実行してください");
         try (Passwords passwords = new Passwords()) {
             Account write = c.write();
             if (write == null) write = writeAccount(e.driver(), passwords);
@@ -221,7 +221,7 @@ final class Connections {
                     now = null;
                 }
                 if (now == null || !now.config().canonical(e.driver()).equals(wanted.canonical(e.driver())))
-                    throw new Stop("設定ファイルの書き方が変わっているので、自動では直せませんでした。何も変えていません。\n" + home.display(file) + " を手で直し、db-mcp connection approve " + name + " を実行してください");
+                    throw new Stop("設定ファイルの書き方が変わっているので、自動では直せませんでした。何も変えていません。\n" + home.display(file) + " を手で直し、db-mcp connection review " + name + " を実行してください");
                 List<String> changes = new Approvals(home).differences(key, now);
                 if (!changes.isEmpty()) {
                     t.print("変わるところ:");
@@ -341,7 +341,7 @@ final class Connections {
         t.print("保管しました");
     }
 
-    void approve(String name) throws IOException, DbmcpException {
+    void review(String name) throws IOException, DbmcpException {
         Entry e = store.connection(name);
         Key key = key();
         Approvals approvals = new Approvals(home);

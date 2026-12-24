@@ -26,8 +26,8 @@ class ConnectionChangeE2eTest {
         file = home.connectionFile("dev-pg");
     }
 
-    private void approve(String name) throws Exception {
-        try (Tty t = home.dbmcp("connection", "approve", name)) {
+    private void review(String name) throws Exception {
+        try (Tty t = home.dbmcp("connection", "review", name)) {
             t.answer("承認しますか.*: ", "y");
             t.finish(0);
         }
@@ -41,9 +41,9 @@ class ConnectionChangeE2eTest {
         Files.writeString(file, Files.readString(file) + "\n[limits]\nmax_rows = 5\n");
         Output stopped = home.withoutTerminal("doctor", "dev-pg");
         assertEquals(1, stopped.exit());
-        assertTrue(stopped.out().contains("db-mcp connection approve dev-pg"), stopped.out());
+        assertTrue(stopped.out().contains("db-mcp connection review dev-pg"), stopped.out());
 
-        try (Tty t = home.dbmcp("connection", "approve", "dev-pg")) {
+        try (Tty t = home.dbmcp("connection", "review", "dev-pg")) {
             t.expect("\\+ limits.max_rows = 5");
             t.answer("承認しますか.*: ", "y");
             t.finish(0);
@@ -67,7 +67,7 @@ class ConnectionChangeE2eTest {
     @Test void writingKeepsWhatThePersonWrote() throws Exception {
         postgres();
         Files.writeString(file, "# 自分で書いた説明\n" + Files.readString(file).replaceFirst("\nchange = \"deny\"", "\nchange = \"deny\" # 注意") + "\n[limits]\nmax_rows = 5\n");
-        approve("dev-pg");
+        review("dev-pg");
         String before = Files.readString(file);
         try (Tty t = write("dev-pg", "rw", "rw-secret-pw", "2", "n")) {
             t.finish(1);
@@ -113,7 +113,7 @@ class ConnectionChangeE2eTest {
         postgres();
         Files.writeString(home.connectionFile("prod"), Files.readString(file).replace("\"dev-pg\"", "\"prod\"").replace("\"development\"", "\"production\""));
         assertEquals(1, home.withoutTerminal("doctor", "prod").exit());
-        try (Tty t = home.dbmcp("connection", "approve", "prod")) {
+        try (Tty t = home.dbmcp("connection", "review", "prod")) {
             t.answer("承認しますか.*: ", "y");
             t.answer("画面には出ません）: ", "ro-secret-pw");
             t.finish(0);
@@ -126,7 +126,7 @@ class ConnectionChangeE2eTest {
     @Test void changesNeedATerminal() throws Exception {
         postgres();
         String before = Files.readString(file);
-        for (String command : new String[] {"write", "remove", "approve"}) {
+        for (String command : new String[] {"write", "remove", "review"}) {
             Output o = home.withoutTerminal("connection", command, "dev-pg");
             assertEquals(1, o.exit(), command);
             assertTrue(o.err().contains("端末でだけ"), o.err());

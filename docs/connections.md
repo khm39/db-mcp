@@ -13,7 +13,7 @@ The `db-mcp` command is `~/.db-mcp/bin/db-mcp`. Type the full path, or add `~/.d
 | Add a JDBC jar | `db-mcp driver install postgresql` (also `sqlite` and `h2`). For any other database, register a jar you already have with `db-mcp driver add FILE` |
 | Allow writes | `db-mcp connection write NAME` (not for production; see [Writing](writing.md)) |
 | Confirm every read | Set `read` to `"ask"` in `~/.db-mcp/config/connections/NAME.toml` (`"allow"` means no confirmation, `"deny"` means never) |
-| Use settings you edited by hand | `db-mcp connection approve NAME`. The connection cannot be used until you run this |
+| Use settings you edited by hand | `db-mcp connection review NAME`. It shows what changed and asks you to confirm. The connection cannot be used until you do |
 | See what was done | `db-mcp log` (`--errors` shows only failures) |
 | Check the Claude Code setup | `db-mcp setup --check`. It changes nothing |
 | Use an internal Maven repository | Add `[maven]` and `repository = "https://…"` to `~/.db-mcp/config/settings.toml` (`file:///…` also works) |

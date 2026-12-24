@@ -31,7 +31,7 @@ public final class Main {
           db-mcp connection list                接続先の一覧
           db-mcp connection remove <名前>       接続先と、保管したパスワードを消す
           db-mcp connection password <名前>     パスワードを入れ直す
-          db-mcp connection approve <名前>      手で直した設定を確かめて承認する
+          db-mcp connection review <名前>      手で直した設定の違いを確かめ、使えるようにする
           db-mcp doctor <名前> [--write-test]   接続と権限を調べる
           db-mcp log [--connection <名前>] [--date 2026-12-24] [--count 50] [--errors]
           db-mcp serve                          MCPサーバーとして動く（Claude Codeが起動する）
@@ -103,7 +103,7 @@ public final class Main {
                     case "write" -> c.write(one(rest));
                     case "remove" -> c.remove(one(rest));
                     case "password" -> c.password(one(rest));
-                    case "approve" -> c.approve(one(rest));
+                    case "review" -> c.review(one(rest));
                     default -> throw usage();
                 }
             }

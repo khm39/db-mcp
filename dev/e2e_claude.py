@@ -111,7 +111,7 @@ def connection(name, permission):
     text, n = re.subn(r'^(read|change) = "\w+"', r'\1 = "%s"' % permission, text, flags=re.M)
     assert n == 2, text
     (CONNECTIONS / (name + '.toml')).write_text(text)
-    t = db_mcp('connection', 'approve', name)
+    t = db_mcp('connection', 'review', name)
     t.answer('承認しますか.*: ', 'y')
     t.answer('画面には出ません）: ', 'ro-secret-pw')
     t.answer('画面には出ません）: ', 'rw-secret-pw')

@@ -107,7 +107,7 @@ final class Drivers {
         if (Files.exists(home.driverConfig(name))) {
             DriverConfig old = store.drivers().get(name);
             t.print("ドライバ " + name + " は登録済みです" + (old == null ? "" : ": " + old.source()));
-            if (!t.confirm("置き換えますか。使っている接続先は、db-mcp connection approve での承認し直しが要ります", false)) throw new Stop("やめました。元の登録のままです");
+            if (!t.confirm("置き換えますか。使っている接続先は、db-mcp connection review での承認し直しが要ります", false)) throw new Stop("やめました。元の登録のままです");
         }
         List<Jar> jars = new ArrayList<>();
         for (Path f : files) {
