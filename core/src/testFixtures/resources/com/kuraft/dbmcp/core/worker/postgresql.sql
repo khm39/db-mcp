@@ -1,0 +1,35 @@
+CREATE DATABASE shop;
+CREATE ROLE writers NOLOGIN;
+CREATE ROLE ro LOGIN PASSWORD 'ro-secret-pw';
+CREATE ROLE rw LOGIN PASSWORD 'rw-secret-pw';
+CREATE ROLE sneaky LOGIN NOINHERIT PASSWORD 'ro-secret-pw';
+CREATE ROLE colw LOGIN PASSWORD 'ro-secret-pw';
+CREATE ROLE allw LOGIN PASSWORD 'ro-secret-pw';
+GRANT writers TO sneaky;
+GRANT pg_write_all_data TO allw;
+\c shop
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT CREATE, USAGE ON SCHEMA public TO rw;
+CREATE TABLE customers (id bigint PRIMARY KEY, name text NOT NULL, email text UNIQUE);
+COMMENT ON TABLE customers IS '顧客';
+CREATE TABLE orders (id serial PRIMARY KEY, customer_id bigint NOT NULL REFERENCES customers(id), status text DEFAULT 'new', amount numeric(12,2), created_at timestamptz DEFAULT now());
+COMMENT ON COLUMN orders.status IS '状態';
+CREATE INDEX orders_status_idx ON orders(status, created_at);
+CREATE VIEW paid_orders AS SELECT * FROM orders WHERE status = 'paid';
+CREATE TABLE "Odd ""Name" ("Some Col" int);
+INSERT INTO "Odd ""Name" VALUES (7);
+INSERT INTO customers SELECT g, 'customer ' || g, 'c' || g || '@example.com' FROM generate_series(1, 3000) g;
+INSERT INTO orders (customer_id, status, amount, created_at) SELECT 1 + g % 3000, CASE WHEN g % 2 = 0 THEN 'paid' ELSE 'new' END, g * 1.5, '2026-12-01'::timestamptz + g * interval '1 minute' FROM generate_series(1, 5000) g;
+CREATE TABLE types_t (b bool, i8 bigint, n numeric, f8 float8, f4 float4, t text, ba bytea, j jsonb, u uuid, d date, ts timestamp, tz timestamptz, arr int[], bt bit(4), m money);
+INSERT INTO types_t VALUES (true, 9223372036854775807, 12345678901234567890.123, 0.1, 0.1, '日本語 😀', '\x0102', '{"a": 1}', '11111111-2222-3333-4444-555555555555', '2026-12-24', '2026-12-24 01:02:03.456', '2026-12-24 01:02:03+09', '{1,2}', B'1010', 1234.5),
+  (null, 1, 10.50, 'NaN', null, '', null, null, null, null, null, null, null, null, null);
+CREATE FUNCTION add_tax(amount numeric, rate numeric DEFAULT 0.1) RETURNS numeric LANGUAGE sql AS 'SELECT amount * (1 + rate)';
+CREATE FUNCTION add_tax(amount int) RETURNS int LANGUAGE sql AS 'SELECT amount + 1';
+CREATE FUNCTION sneaky_write() RETURNS int LANGUAGE sql AS $$INSERT INTO customers VALUES (999999, 'x', 'x') RETURNING 1$$;
+CREATE FUNCTION warn_me() RETURNS int LANGUAGE plpgsql AS $$BEGIN RAISE WARNING '注意してください'; RETURN 1; END$$;
+CREATE PROCEDURE close_orders(before timestamptz) LANGUAGE sql AS 'UPDATE orders SET status = ''closed'' WHERE created_at < before';
+GRANT USAGE ON SCHEMA public TO ro, sneaky, colw, allw, writers;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO ro, sneaky, colw, allw, rw;
+GRANT INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rw;
+GRANT INSERT ON orders TO writers;
+GRANT UPDATE (status) ON orders TO colw;

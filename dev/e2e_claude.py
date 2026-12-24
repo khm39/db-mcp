@@ -1,19 +1,22 @@
-"""本物のClaude Codeと偽のAnthropic APIで、承認フォーム、「セッション中は許可」、Escでの中断を通しで試す。
-使い方: python3 dev/e2e_claude.py <作業フォルダ>   先に e2e_cli.py を同じフォルダで流しておく。claude と tmux が要る。"""
-import glob, json, os, pathlib, shutil, subprocess, sys, time
+"""本物のClaude Codeと偽のAnthropic APIで、承認フォーム、「セッション中は許可」、Escでの中断を通しで試す。リリースの前に流す。
+使い方: ./gradlew claudeE2e   claude、tmux、python3、Docker が要る。"""
+import glob, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 from ttytool import Tty
 
-WORK = os.path.abspath(sys.argv[1])
+JAR, DRIVER, SQL = sys.argv[1:]
+WORK = tempfile.mkdtemp(prefix='db-mcp-claude-')
 HOME = WORK + '/home'
 PROJECT = WORK + '/proj'
-CONNECTIONS = pathlib.Path(HOME, '.dbmcp/config/connections')
+CONNECTIONS = pathlib.Path(HOME, '.db-mcp/config/connections')
+DB_MCP = HOME + '/.db-mcp/bin/db-mcp'
+ENV = {'PATH': os.environ['PATH'], 'HOME': HOME, 'LANG': 'C.UTF-8', 'TERM': 'xterm', 'JAVA_TOOL_OPTIONS': '-Duser.home=' + HOME}
 # フォームの選択肢まで下がるキー
 PICK = {'once': [], 'session': ['Down'], 'deny': ['Down', 'Down']}
 
 
 # ---- 画面 ----
 
-def tmux(*args): return subprocess.run(['tmux', '-L', 'dbmcp-e2e', *args], capture_output=True, text=True).stdout
+def tmux(*args): return subprocess.run(['tmux', '-L', 'db-mcp-e2e', *args], capture_output=True, text=True).stdout
 
 
 def screen(): return tmux('capture-pane', '-p')
@@ -62,7 +65,7 @@ def answer(choice):
 
 def log():
     """終わった呼び出しの記録。"""
-    records = [json.loads(line) for f in sorted(glob.glob(HOME + '/.dbmcp/logs/*/*.jsonl')) for line in open(f)]
+    records = [json.loads(line) for f in sorted(glob.glob(HOME + '/.db-mcp/logs/*/*.jsonl')) for line in open(f)]
     return [r for r in records if r.get('connection') in ('dev-ask', 'dev-free') and r['tool'].startswith('execute_') and 'phase' not in r]
 
 
@@ -83,31 +86,72 @@ def go(decision, choice=None, word='go'):
 
 # ---- 準備 ----
 
-def connection(name, permission):
-    """dev-pg と同じDBへの接続先を、権限だけ変えて登録する。"""
-    file = CONNECTIONS / (name + '.toml')
-    if file.exists():
-        return
-    text = (CONNECTIONS / 'dev-pg.toml').read_text().replace('"dev-pg"', '"%s"' % name)
-    for kind in ('read', 'change'):
-        text = text.replace('\n%s = "%s"' % (kind, 'allow' if kind == 'read' else 'ask'), '\n%s = "%s"' % (kind, permission))
-    file.write_text(text)
-    env = {'PATH': os.environ['PATH'], 'HOME': HOME, 'LANG': 'C.UTF-8', 'TERM': 'xterm', 'JAVA_TOOL_OPTIONS': '-Duser.home=' + HOME}
-    t = Tty([HOME + '/.dbmcp/bin/dbmcp', 'connection', 'approve', name], env)
-    t.answer('承認しますか.*: ', 'y')
-    t.answer('画面には出ません）: ', 'ro-secret-pw')
-    t.answer('画面には出ません）: ', 'rw-secret-pw')
+def docker(*args): return subprocess.run(['docker', *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def database():
+    """使い捨てのPostgreSQLを始め、コンテナの番号と接続URLを返す。"""
+    container = docker('run', '-d', '--rm', '-e', 'POSTGRES_USER=admin', '-e', 'POSTGRES_PASSWORD=admin-pw', '-e', 'POSTGRES_DB=postgres',
+                       '-p', '127.0.0.1::5432', '-v', SQL + ':/docker-entrypoint-initdb.d/shop.sql:ro', 'postgres:16-alpine')
+    # 準備の間だけ動く一時のサーバーは、TCPでは受け付けない
+    until(lambda: subprocess.run(['docker', 'exec', container, 'pg_isready', '-h', '127.0.0.1'], capture_output=True).returncode == 0, 'DBが始まらない', 60)
+    return container, 'jdbc:postgresql://127.0.0.1:%s/shop' % docker('port', container, '5432').splitlines()[0].rsplit(':', 1)[1]
+
+
+def db_mcp(*args): return Tty([DB_MCP, *args], ENV)
+
+
+def done(t):
     assert t.finish() == 0, t.text
 
 
-def prepare():
-    os.makedirs(PROJECT, exist_ok=True)
+def connection(name, permission):
+    """dev-pg と同じDBへの接続先を、読み取りとデータの変更の権限だけ変えて登録する。"""
+    text = (CONNECTIONS / 'dev-pg.toml').read_text().replace('"dev-pg"', '"%s"' % name)
+    text, n = re.subn(r'^(read|change) = "\w+"', r'\1 = "%s"' % permission, text, flags=re.M)
+    assert n == 2, text
+    (CONNECTIONS / (name + '.toml')).write_text(text)
+    t = db_mcp('connection', 'approve', name)
+    t.answer('承認しますか.*: ', 'y')
+    t.answer('画面には出ません）: ', 'ro-secret-pw')
+    t.answer('画面には出ません）: ', 'rw-secret-pw')
+    done(t)
+
+
+def install(url):
+    """利用者と同じ手順で、DB MCP を入れて接続先を登録する。"""
+    t = Tty(['java', '-jar', JAR, 'setup'], ENV)
+    t.answer('行いますか', '')
+    done(t)
+    t = db_mcp('driver', 'add', DRIVER)
+    t.answer('ドライバの名前.*: ', 'postgresql')
+    done(t)
+    t = db_mcp('connection', 'add')
+    t.answer('名前（.*: ', 'dev-pg')
+    t.answer('番号: ', '1')
+    t.answer('番号: ', t.expect(r'(\d+)\. postgresql（登録済み）').group(1))
+    t.answer('接続URL（.*: ', url)
+    t.answer('ユーザー名（.*: ', 'ro')
+    t.answer(r'番号 \[1\]: ', '')
+    t.answer('画面には出ません）: ', 'ro-secret-pw')
+    t.answer(r'番号 \[1\]: ', '3')
+    t.answer('ユーザー名（.*: ', 'rw')
+    t.answer(r'番号 \[1\]: ', '')
+    t.answer('画面には出ません）: ', 'rw-secret-pw')
+    t.expect('使えるようになりました')
+    done(t)
     connection('dev-ask', 'ask')
     connection('dev-free', 'allow')
-    # 初回の案内を済ませたことにする。mcpServers は dbmcp setup が書いたものを、そのまま使う。
+
+
+def prepare(url):
+    os.makedirs(HOME)
+    os.makedirs(PROJECT)
+    install(url)
+    # 初回の案内を済ませたことにする。mcpServers は db-mcp setup が書いたものを、そのまま使う。
     file = pathlib.Path(HOME, '.claude.json')
     settings = json.loads(file.read_text())
-    assert 'dbmcp' in settings['mcpServers']
+    assert 'db-mcp' in settings['mcpServers']
     settings.update(hasCompletedOnboarding=True, theme='dark', customApiKeyResponses={'approved': ['sk-dummy'], 'rejected': []})
     settings.setdefault('projects', {})[PROJECT] = {'hasTrustDialogAccepted': True, 'hasCompletedProjectOnboarding': True}
     file.write_text(json.dumps(settings, indent=1))
@@ -156,9 +200,11 @@ def escape():
     print('   %.1f秒で止まった' % (time.time() - began))
 
 
-prepare()
-api = subprocess.Popen([sys.executable, os.path.dirname(os.path.abspath(__file__)) + '/fake_api.py'], env={**os.environ, 'FLOG': WORK + '/fake.log'})
+container, url = database()
+api = None
 try:
+    prepare(url)
+    api = subprocess.Popen([sys.executable, os.path.dirname(os.path.abspath(__file__)) + '/fake_api.py'], env={**os.environ, 'FLOG': WORK + '/fake.log'})
     tmux('new-session', '-d', '-x', '130', '-y', '45', 'bash ' + WORK + '/run.sh')
     until(lambda: '❯' in screen(), '起動しない', 20)
     time.sleep(2)
@@ -168,4 +214,8 @@ try:
     print('すべて成功')
 finally:
     tmux('kill-server')
-    api.terminate()
+    if api:
+        api.terminate()
+    docker('rm', '-f', container)
+# 失敗したときは、調べられるように残す
+shutil.rmtree(WORK)

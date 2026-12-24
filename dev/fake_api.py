@@ -1,4 +1,4 @@
-"""偽のAnthropic API。利用者が決まった言葉を打つとdbmcpのツールを呼び、結果が返るとそのまま復唱する。e2e_claude.py が使う。"""
+"""偽のAnthropic API。利用者が決まった言葉を打つとDB MCPのツールを呼び、結果が返るとそのまま復唱する。e2e_claude.py が使う。"""
 import http.server, json, os, uuid
 
 PORT = 8899
@@ -71,7 +71,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply('{"input_tokens":10}')
         with open(os.environ['FLOG'], 'a') as f:
             names = [t.get('name', '') for t in request.get('tools', [])]
-            f.write(json.dumps({'dbmcp': [n for n in names if 'dbmcp' in n], 'last': request['messages'][-1]}, ensure_ascii=False) + '\n')
+            f.write(json.dumps({'db-mcp': [n for n in names if 'db-mcp' in n], 'last': request['messages'][-1]}, ensure_ascii=False) + '\n')
         block, stop = answer(request)
         # 同じ番号を返すと、Claude Codeが前の答えと同じものとして扱う。
         message = {'id': 'msg_' + uuid.uuid4().hex[:12], 'type': 'message', 'role': 'assistant', 'model': request.get('model'), 'content': [block],
