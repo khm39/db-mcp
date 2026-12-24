@@ -18,6 +18,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -35,13 +36,13 @@ final class Drivers {
         this.t = t;
     }
 
-    void list() {
-        t.print("登録済み:");
+    static void list(ConfigStore store, Consumer<String> out) {
+        out.accept("登録済み:");
         var installed = store.drivers();
-        installed.values().forEach(d -> t.print("  " + d.name() + "  " + d.source() + "  " + verified(d.verifiedBy()) + (d.installed(home) ? "" : "  jarがありません")));
-        if (installed.isEmpty()) t.print("  なし");
-        t.print("ダウンロードできる名前:");
-        for (Catalog c : Catalog.ALL) t.print("  " + c.name() + "  " + c.label() + " " + c.version() + "  ライセンス: " + c.license());
+        installed.values().forEach(d -> out.accept("  " + d.name() + "  " + d.source() + "  " + verified(d.verifiedBy()) + (d.installed(store.home()) ? "" : "  jarがありません")));
+        if (installed.isEmpty()) out.accept("  なし");
+        out.accept("ダウンロードできる名前:");
+        for (Catalog c : Catalog.ALL) out.accept("  " + c.name() + "  " + c.label() + " " + c.version() + "  ライセンス: " + c.license());
     }
 
     /** name は一覧の名前か、group:artifact:version。登録したドライバの名前を返す。 */
@@ -89,10 +90,10 @@ final class Drivers {
         }
     }
 
-    String add(List<String> jars) throws IOException {
+    String add(List<Path> jars) throws IOException {
         List<Path> files = new ArrayList<>();
-        for (String j : jars) {
-            Path p = Path.of(j).toAbsolutePath().normalize();
+        for (Path j : jars) {
+            Path p = j.toAbsolutePath().normalize();
             if (!Files.isRegularFile(p) || !p.toString().endsWith(".jar")) throw new Stop("jarがありません: " + j);
             files.add(p);
         }
@@ -165,7 +166,6 @@ final class Drivers {
         }
     }
 
-    /** 自分で作った作業用のフォルダだけに使う。 */
     /** 途中で止められたダウンロードの残り。ほかの端末で進行中のものを消さないよう、1日たったものだけ。 */
     private void removeOldDownloads() throws IOException {
         java.time.Instant limit = java.time.Instant.now().minus(java.time.Duration.ofDays(1));
@@ -175,6 +175,7 @@ final class Drivers {
         }
     }
 
+    /** 自分で作った作業用のフォルダだけに使う。 */
     static void deleteTree(Path dir) throws IOException {
         try (Stream<Path> s = Files.walk(dir)) {
             for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);

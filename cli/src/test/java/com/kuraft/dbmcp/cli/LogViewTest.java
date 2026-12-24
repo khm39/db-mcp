@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.kuraft.dbmcp.core.config.Home;
 import com.kuraft.dbmcp.core.log.ActivityLog;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,7 +24,7 @@ class LogViewTest {
         for (int i = 0; i < more.length; i += 2) r.put((String) more[i], more[i + 1]);
         new ActivityLog(home).write(r);
         List<String> lines = new ArrayList<>();
-        LogView.show(home, List.of(), lines::add);
+        LogView.show(home, new LogView.Filter(null, LocalDate.now(), 50, false), lines::add);
         return String.join("\n", lines);
     }
 

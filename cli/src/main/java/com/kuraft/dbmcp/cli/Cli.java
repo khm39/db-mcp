@@ -1,0 +1,284 @@
+package com.kuraft.dbmcp.cli;
+
+import com.kuraft.dbmcp.cli.Terminal.Stop;
+import com.kuraft.dbmcp.core.DbmcpException;
+import com.kuraft.dbmcp.mcp.DbmcpServer;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.concurrent.Callable;
+import picocli.AutoComplete;
+import picocli.CommandLine;
+import picocli.CommandLine.ArgGroup;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.MissingParameterException;
+import picocli.CommandLine.Model.ArgSpec;
+import picocli.CommandLine.Model.CommandSpec;
+import picocli.CommandLine.Model.OptionSpec;
+import picocli.CommandLine.MutuallyExclusiveArgsException;
+import picocli.CommandLine.Option;
+import picocli.CommandLine.ParameterException;
+import picocli.CommandLine.Parameters;
+import picocli.CommandLine.ScopeType;
+import picocli.CommandLine.Spec;
+import picocli.CommandLine.UnmatchedArgumentException;
+
+/** db-mcp のコマンドと引数。中身は、それぞれのクラスに任せる。 */
+@Command(name = "db-mcp", description = "DBを読み書きするためのMCPサーバー")
+final class Cli implements Runnable {
+    @Spec CommandSpec spec;
+    @Option(names = {"-h", "--help"}, usageHelp = true, scope = ScopeType.INHERIT, description = "使い方を表示する") boolean help;
+    @Option(names = "--version", versionHelp = true, description = "版を表示する") boolean version;
+
+    private Cli() {}
+
+    static CommandLine commandLine(Context context) {
+        CommandLine driver = new CommandLine(new DriverCommand())
+                .addSubcommand(new DriverInstall(context)).addSubcommand(new DriverAdd(context)).addSubcommand(new DriverList(context));
+        CommandLine connection = new CommandLine(new ConnectionCommand())
+                .addSubcommand(new ConnectionAdd(context)).addSubcommand(new ConnectionWrite(context)).addSubcommand(new ConnectionList(context))
+                .addSubcommand(new ConnectionRemove(context)).addSubcommand(new ConnectionPassword(context)).addSubcommand(new ConnectionReview(context));
+        CommandLine root = new CommandLine(new Cli())
+                .addSubcommand(new SetupCommand(context)).addSubcommand(driver).addSubcommand(connection)
+                .addSubcommand(new DoctorCommand(context)).addSubcommand(new LogCommand(context)).addSubcommand(new Completion()).addSubcommand(new Serve(context));
+        root.getCommandSpec().version(Main.VERSION);
+        translate(root);
+        return root.setOut(new PrintWriter(System.out, true)).setErr(new PrintWriter(System.err, true))
+                .setParameterExceptionHandler((e, args) -> misused(e)).setExecutionExceptionHandler((e, command, parsed) -> failed(e, command.getErr()));
+    }
+
+    /** 引数なしなら、使い方を見せる。 */
+    @Override public void run() { spec.commandLine().usage(spec.commandLine().getOut()); }
+
+    // ---- 画面の文 ----
+
+    private static void translate(CommandLine c) {
+        c.getCommandSpec().usageMessage().sortOptions(false).sortSynopsis(false).synopsisHeading("使い方: ").synopsisSubcommandLabel("コマンド")
+                .parameterListHeading("%n指定するもの:%n").optionListHeading("%nオプション:%n").commandListHeading("%nコマンド:%n");
+        c.getSubcommands().values().forEach(Cli::translate);
+    }
+
+    private static int failed(Exception e, PrintWriter err) throws Exception {
+        switch (e) {
+            case Stop s -> err.println(s.getMessage());
+            case DbmcpException d -> err.println(d.getMessage() + (d.command == null ? "" : "\n次のコマンドで直せます: " + d.command));
+            case IOException io -> err.println("ファイルか通信の問題で、終わりました: " + io.getMessage());
+            case InterruptedException i -> {}
+            default -> throw e;
+        }
+        return 1;
+    }
+
+    private static int misused(ParameterException e) {
+        CommandLine c = e.getCommandLine();
+        c.getErr().println(problem(e) + "\n");
+        c.usage(c.getErr());
+        return 1;
+    }
+
+    /** picocli の文は英語だけなので、間違いの種類から文を作る。 */
+    private static String problem(ParameterException e) {
+        if (e instanceof UnmatchedArgumentException u) {
+            List<String> near = u.getSuggestions();
+            return "知らない指定です: " + String.join(" ", u.getUnmatched()) + (near.isEmpty() ? "" : "\n近いもの: " + String.join("、", near));
+        }
+        if (e instanceof MissingParameterException m) return "足りない指定があります: " + String.join("、", m.getMissing().stream().map(Cli::label).toList());
+        if (e instanceof MutuallyExclusiveArgsException) return "一緒には使えない指定があります";
+        if (e.getArgSpec() != null && e.getValue() != null) return "値の形が違います: " + label(e.getArgSpec()) + " " + e.getValue();
+        if (!e.getCommandLine().getSubcommands().isEmpty()) return "続くコマンドを指定してください";
+        return "コマンドの書き方が違います: " + e.getMessage();
+    }
+
+    private static String label(ArgSpec a) { return a instanceof OptionSpec o ? o.longestName() : a.paramLabel(); }
+
+    // ---- コマンド ----
+
+    /** 値を返さないコマンド。間違いは例外で知らせる。 */
+    private abstract static class Action implements Callable<Integer> {
+        final Context context;
+
+        Action(Context context) { this.context = context; }
+
+        abstract void act() throws IOException, DbmcpException, InterruptedException;
+
+        @Override public Integer call() throws Exception {
+            act();
+            return 0;
+        }
+    }
+
+    @Command(name = "setup", description = "Claude Codeへの登録と設定をまとめて行う")
+    private static final class SetupCommand implements Callable<Integer> {
+        private static final class Mode {
+            @Option(names = "--check", description = "足りない設定がないかを調べる。何も変えない") boolean check;
+            @Option(names = "--remove", description = "登録と設定を外す。接続先とパスワードは残す") boolean remove;
+        }
+
+        @ArgGroup Mode mode = new Mode();
+        private final Context context;
+
+        SetupCommand(Context context) { this.context = context; }
+
+        @Override public Integer call() throws IOException {
+            Setup setup = setup(context);
+            if (mode.check) return setup.check(System.out::println) ? 0 : 1;
+            if (mode.remove) setup.remove(context.terminal());
+            else setup.install(context.terminal());
+            return 0;
+        }
+    }
+
+    private static Setup setup(Context context) {
+        return new Setup(context.home(), System.getenv(), Path.of(System.getProperty("user.home")), Context.runningJar());
+    }
+
+    @Command(name = "driver", description = "JDBCドライバを登録する、一覧を見る")
+    private static final class DriverCommand {}
+
+    @Command(name = "install", description = "JDBCドライバをダウンロードして登録する")
+    private static final class DriverInstall extends Action {
+        @Parameters(paramLabel = "<名前>", description = "driver list に出る名前か、グループ:名前:版") String name;
+
+        DriverInstall(Context context) { super(context); }
+
+        @Override void act() throws IOException { new Drivers(context.ready(), context.terminal()).install(name); }
+    }
+
+    @Command(name = "add", description = "手元のjarを登録する")
+    private static final class DriverAdd extends Action {
+        @Parameters(paramLabel = "<jar>", arity = "1..*", description = "ドライバのjarと、一緒に要るjar") List<Path> jars;
+
+        DriverAdd(Context context) { super(context); }
+
+        @Override void act() throws IOException { new Drivers(context.ready(), context.terminal()).add(jars); }
+    }
+
+    @Command(name = "list", description = "登録済みのドライバと、ダウンロードできるドライバの一覧")
+    private static final class DriverList extends Action {
+        DriverList(Context context) { super(context); }
+
+        @Override void act() { Drivers.list(context.store(), System.out::println); }
+    }
+
+    @Command(name = "connection", description = "接続先を追加する、変える、一覧を見る")
+    private static final class ConnectionCommand {}
+
+    /** 接続先を変えるコマンド。 */
+    private abstract static class ConnectionAction extends Action {
+        ConnectionAction(Context context) { super(context); }
+
+        abstract void act(Connections connections) throws IOException, DbmcpException;
+
+        @Override final void act() throws IOException, DbmcpException {
+            Terminal t = context.terminal();
+            act(new Connections(context.ready(), context.workerJar(), t));
+        }
+    }
+
+    /** 登録済みの接続先を変えるコマンド。 */
+    private abstract static class NamedConnectionAction extends ConnectionAction {
+        @Parameters(paramLabel = "<名前>", description = "接続先の名前") String name;
+
+        NamedConnectionAction(Context context) { super(context); }
+    }
+
+    @Command(name = "add", description = "接続先を追加する")
+    private static final class ConnectionAdd extends ConnectionAction {
+        ConnectionAdd(Context context) { super(context); }
+
+        @Override void act(Connections c) throws IOException, DbmcpException { c.add(); }
+    }
+
+    @Command(name = "write", description = "書き込めるようにする（本番を除く）")
+    private static final class ConnectionWrite extends NamedConnectionAction {
+        ConnectionWrite(Context context) { super(context); }
+
+        @Override void act(Connections c) throws IOException, DbmcpException { c.write(name); }
+    }
+
+    @Command(name = "list", description = "接続先の一覧")
+    private static final class ConnectionList extends Action {
+        ConnectionList(Context context) { super(context); }
+
+        @Override void act() { Connections.list(context.store(), System.out::println); }
+    }
+
+    @Command(name = "remove", description = "接続先と、保管したパスワードを消す")
+    private static final class ConnectionRemove extends NamedConnectionAction {
+        ConnectionRemove(Context context) { super(context); }
+
+        @Override void act(Connections c) throws IOException { c.remove(name); }
+    }
+
+    @Command(name = "password", description = "パスワードを入れ直す")
+    private static final class ConnectionPassword extends NamedConnectionAction {
+        ConnectionPassword(Context context) { super(context); }
+
+        @Override void act(Connections c) throws IOException, DbmcpException { c.password(name); }
+    }
+
+    @Command(name = "review", description = "手で直した設定の違いを確かめ、使えるようにする")
+    private static final class ConnectionReview extends NamedConnectionAction {
+        ConnectionReview(Context context) { super(context); }
+
+        @Override void act(Connections c) throws IOException, DbmcpException { c.review(name); }
+    }
+
+    @Command(name = "doctor", description = "接続と権限を調べる")
+    private static final class DoctorCommand implements Callable<Integer> {
+        @Parameters(paramLabel = "<名前>", description = "接続先の名前") String name;
+        @Option(names = "--write-test", description = "使い捨ての表を作り、書き込みの拒否と取り消しを試す（本番を除く）") boolean writeTest;
+        private final Context context;
+
+        DoctorCommand(Context context) { this.context = context; }
+
+        @Override public Integer call() throws IOException, DbmcpException {
+            if (!context.home().exists()) throw new Stop("まだ使う準備ができていません。db-mcp setup を実行してください");
+            Doctor doctor = new Doctor(context.store(), context.workerJar(), System.out::println);
+            if (writeTest) return doctor.writeTest(name, context.terminal()) ? 0 : 1;
+            Doctor.Account a = doctor.check(name);
+            System.out.println();
+            setup(context).check(System.out::println);
+            return a == Doctor.Account.FAILED ? 1 : 0;
+        }
+    }
+
+    @Command(name = "log", description = "実行したSQLの記録を見る")
+    private static final class LogCommand extends Action {
+        @Option(names = "--connection", paramLabel = "<名前>", description = "この接続先の記録だけ") String connection;
+        @Option(names = "--date", paramLabel = "<日付>", description = "2026-12-24 の形。なければ今日") LocalDate date = LocalDate.now();
+        @Option(names = "--count", paramLabel = "<件数>", description = "新しいものから、この件数まで。なければ50件") int count = 50;
+        @Option(names = "--errors", description = "失敗だけ") boolean errors;
+
+        LogCommand(Context context) { super(context); }
+
+        @Override void act() throws IOException {
+            if (count < 1) throw new Stop("--count は1以上にしてください");
+            LogView.show(context.home(), new LogView.Filter(connection, date, count, errors), System.out::println);
+        }
+    }
+
+    @Command(name = "completion", description = "bashとzshの補完を出力する。使うときは source <(db-mcp completion)")
+    private static final class Completion implements Runnable {
+        @Spec CommandSpec spec;
+
+        @Override public void run() {
+            CommandLine out = spec.commandLine();
+            out.getOut().print(AutoComplete.bash(spec.root().name(), spec.root().commandLine()));
+            out.getOut().flush();
+        }
+    }
+
+    @Command(name = "serve", description = "MCPサーバーとして動く。登録したアプリが起動する")
+    private static final class Serve extends Action {
+        Serve(Context context) { super(context); }
+
+        @Override void act() throws IOException, InterruptedException {
+            context.home().create();
+            DbmcpServer.run(context.home(), context.workerJar(), Main.VERSION);
+        }
+    }
+}
