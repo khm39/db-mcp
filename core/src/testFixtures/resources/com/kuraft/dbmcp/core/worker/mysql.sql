@@ -1,7 +1,6 @@
+-- 初期化のクライアントは、そのままだとlatin1で読む
+SET NAMES utf8mb4;
 SET GLOBAL log_bin_trust_function_creators = 1;
-DROP DATABASE IF EXISTS shop;
-DROP USER IF EXISTS ro@'%', rw@'%', rolero@'%', rolerw@'%', colw@'%';
-DROP ROLE IF EXISTS readers, writers, nested;
 CREATE DATABASE shop CHARACTER SET utf8mb4;
 USE shop;
 CREATE TABLE customers (id bigint PRIMARY KEY, name varchar(100) NOT NULL, email varchar(100) UNIQUE) COMMENT='顧客';

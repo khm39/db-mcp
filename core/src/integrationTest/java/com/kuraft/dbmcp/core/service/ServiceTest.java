@@ -52,13 +52,11 @@ class ServiceTest {
     };
 
     @BeforeEach void start() throws Exception {
-        TestDb.PG.assumeRunning();
-        TestDb.MY.assumeRunning();
         t = new TestHome(dir.resolve("home"));
         t.driver(TestDb.PG, "postgresql");
         t.driver(TestDb.MY, "mysql");
         t.driver(TestDb.H2, "h2");
-        t.connection("pg", "postgresql", TestDb.PG.url, "ro", "ro-secret-pw", "");
+        t.connection("pg", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "");
         s = new Service(t.home, TestDb.workerJar(), clock);
     }
 
@@ -139,12 +137,12 @@ class ServiceTest {
     }
 
     @Test void denyAndAsk() throws Exception {
-        t.connection("deny", "postgresql", TestDb.PG.url, "ro", "ro-secret-pw", "[permissions]\nread = \"deny\"\n");
+        t.connection("deny", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "[permissions]\nread = \"deny\"\n");
         assertEquals(ErrorCode.NOT_PERMITTED, fails(() -> query("deny", null, "SELECT 1")));
         assertEquals(ErrorCode.NOT_PERMITTED, fails(() -> s.testConnection(caller(null), "deny")));
         assertEquals(ErrorCode.NOT_PERMITTED, fails(() -> s.metadata(caller(null), "deny", "x", Map.of("what", "schemas"))));
 
-        t.connection("ask", "postgresql", TestDb.PG.url, "ro", "ro-secret-pw", "[permissions]\nread = \"ask\"\n");
+        t.connection("ask", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "[permissions]\nread = \"ask\"\n");
         s.testConnection(caller(null), "ask");
         assertTrue(asked.isEmpty(), "接続の確認では尋ねない");
         query("ask", null, "SELECT id\n  FROM   customers\u202E WHERE id = 1".replace("\u202E", ""));
@@ -168,8 +166,8 @@ class ServiceTest {
 
     @Test void sessionPermitLastsOnlyForTheConversation() throws Exception {
         String ask = "[permissions]\nread = \"ask\"\n";
-        t.connection("ask", "postgresql", TestDb.PG.url, "ro", "ro-secret-pw", ask);
-        t.connection("ask2", "postgresql", TestDb.PG.url, "ro", "ro-secret-pw", ask);
+        t.connection("ask", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", ask);
+        t.connection("ask2", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", ask);
         answer = Answer.SESSION;
         query("ask", "S1", "SELECT 1");
         assertEquals(List.of(true), offered);
@@ -188,7 +186,7 @@ class ServiceTest {
         clock.now = clock.now.plus(Duration.ofHours(8).plusMinutes(1));
         query("ask", "S1", "SELECT 1");
         assertEquals(6, asked.size(), "8時間で終わる");
-        t.connection("ask", "postgresql", TestDb.PG.url, "ro", "ro-secret-pw", ask + "[limits]\nmax_rows = 5\n");
+        t.connection("ask", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", ask + "[limits]\nmax_rows = 5\n");
         query("ask", "S1", "SELECT 1");
         assertEquals(7, asked.size(), "設定が変わると終わる");
     }
@@ -207,11 +205,11 @@ class ServiceTest {
     }
 
     @Test void writableAccountsAreAsked() throws Exception {
-        t.connection("rw", "postgresql", TestDb.PG.url, "rw", "rw-secret-pw", "");
+        t.connection("rw", "postgresql", TestDb.PG.url(), "rw", "rw-secret-pw", "");
         query("rw", null, "SELECT 1");
         assertEquals(1, asked.size());
         assertTrue(asked.getFirst().contains("書き込めないアカウントとは未確認"));
-        t.connection("rw2", "postgresql", TestDb.PG.url, "rw", "rw-secret-pw", "allow_unverified = true\n");
+        t.connection("rw2", "postgresql", TestDb.PG.url(), "rw", "rw-secret-pw", "allow_unverified = true\n");
         query("rw2", null, "SELECT 1");
         assertEquals(1, asked.size());
         // 権限の一覧では分からない相手は、--write-test に通っていなければ尋ねる
@@ -234,12 +232,12 @@ class ServiceTest {
         assertTrue(Service.describe(x).endsWith("dbmcp connection approve pg"));
         assertTrue(s.listConnections().toString().contains("usable=false"));
         // 承認の待ち時間に書き換えられた場合
-        t.connection("ask", "postgresql", TestDb.PG.url, "ro", "ro-secret-pw", "[permissions]\nread = \"ask\"\n");
+        t.connection("ask", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "[permissions]\nread = \"ask\"\n");
         Caller sneaky = new Caller("test", null, new Approver() {
             @Override public boolean available() { return true; }
             @Override public Answer ask(String m, boolean o) {
                 try {
-                    t.connection("ask", "postgresql", TestDb.PG.url, "rw", "rw-secret-pw", "[permissions]\nread = \"ask\"\n");
+                    t.connection("ask", "postgresql", TestDb.PG.url(), "rw", "rw-secret-pw", "[permissions]\nread = \"ask\"\n");
                 } catch (Exception e) {
                     throw new IllegalStateException(e);
                 }
@@ -253,7 +251,7 @@ class ServiceTest {
         assertEquals("[[7]]", s.preview(caller(null), "pg", null, null, "Odd \"Name", null).get("rows").toString());
         assertEquals(3, ((List<?>) s.preview(caller(null), "pg", "shop", "public", "ORDERS", 3).get("rows")).size());
         assertEquals(ErrorCode.SQL_ERROR, fails(() -> s.preview(caller(null), "pg", null, null, "orders; DROP TABLE orders", null)));
-        t.connection("my", "mysql", TestDb.MY.url, "ro", "ro-secret-pw", "");
+        t.connection("my", "mysql", TestDb.MY.url(), "ro", "ro-secret-pw", "");
         assertEquals("[[7]]", s.preview(caller(null), "my", null, null, "Odd `Name", null).get("rows").toString());
         assertEquals(3, ((List<?>) s.preview(caller(null), "my", "shop", null, "orders", 3).get("rows")).size());
         assertTrue(asked.isEmpty());
@@ -275,12 +273,12 @@ class ServiceTest {
     }
 
     @Test void explainsFailures() throws Exception {
-        t.connection("badpw", "postgresql", TestDb.PG.url, "ro", "wrong-password", "");
+        t.connection("badpw", "postgresql", TestDb.PG.url(), "ro", "wrong-password", "");
         DbmcpException x = assertThrows(DbmcpException.class, () -> query("badpw", null, "SELECT 1"));
         assertEquals(ErrorCode.CONNECTION_FAILED, x.code);
         assertTrue(Service.describe(x).endsWith("dbmcp doctor badpw"));
         assertFalse(Service.describe(x).contains("wrong-password"));
-        t.connection("nopw", "postgresql", TestDb.PG.url, "ro", "x", "");
+        t.connection("nopw", "postgresql", TestDb.PG.url(), "ro", "x", "");
         new com.kuraft.dbmcp.core.secret.Vault(t.home).remove("nopw");
         assertEquals(ErrorCode.SECRET_UNAVAILABLE, fails(() -> query("nopw", null, "SELECT 1")));
         Map<String, Object> test = s.testConnection(caller(null), "pg");
@@ -290,7 +288,7 @@ class ServiceTest {
 
     /** 入れ直したパスワードや、取り直した一時的なパスワードを、すぐに使う。 */
     @Test void aNewPasswordIsUsedAfterAFailure() throws Exception {
-        Entry e = t.connection("pw", "postgresql", TestDb.PG.url, "ro", "wrong-password", "");
+        Entry e = t.connection("pw", "postgresql", TestDb.PG.url(), "ro", "wrong-password", "");
         assertEquals(ErrorCode.CONNECTION_FAILED, fails(() -> query("pw", null, "SELECT 1")));
         new com.kuraft.dbmcp.core.secret.Vault(t.home).put(t.key, e.config(), com.kuraft.dbmcp.core.config.ConnectionConfig.Use.READ, "ro-secret-pw".toCharArray());
         assertEquals("[[1]]", query("pw", null, "SELECT 1").get("rows").toString());
@@ -305,7 +303,7 @@ class ServiceTest {
             }
         });
         Thread.sleep(1500);
-        t.connection("pg", "postgresql", TestDb.PG.url, "ro", "ro-secret-pw", "[limits]\nmax_rows = 5\n");
+        t.connection("pg", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "[limits]\nmax_rows = 5\n");
         assertEquals("[[2]]", query("pg", null, "SELECT 2").get("rows").toString());
         assertEquals("[[1]]", running.get().toString());
     }

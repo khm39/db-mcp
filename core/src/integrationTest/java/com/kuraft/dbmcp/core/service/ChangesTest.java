@@ -67,7 +67,6 @@ class ChangesTest {
 
     /** 表を用意して、書き込める接続先を作る。 */
     Entry open(TestDb db, String name, String permissions, String more) throws Exception {
-        db.assumeRunning();
         t.driver(db, db.profile);
         String url = url(db), user = db == TestDb.SQLITE ? "" : db == TestDb.H2 ? "sa" : "rw", password = db == TestDb.H2 ? "pw" : "rw-secret-pw";
         String write = "[write]\nuser = \"" + user + "\"\n" + (db == TestDb.SQLITE ? "secret = \"none\"\n" : "");
@@ -80,11 +79,10 @@ class ChangesTest {
     }
 
     String url(TestDb db) {
-        return db == TestDb.SQLITE ? "jdbc:sqlite:" + dir.resolve("w.db") : db == TestDb.H2 ? "jdbc:h2:" + dir.resolve("w") : db.url;
+        return db == TestDb.SQLITE ? "jdbc:sqlite:" + dir.resolve("w.db") : db == TestDb.H2 ? "jdbc:h2:" + dir.resolve("w") : db.url();
     }
 
     void tables(TestDb db) throws Exception {
-        db.assumeRunning();
         String id = switch (db) {
             case PG -> "id serial PRIMARY KEY";
             case MY -> "id int AUTO_INCREMENT PRIMARY KEY";
@@ -334,7 +332,6 @@ class ChangesTest {
     }
 
     @Test void postgresDetails() throws Exception {
-        TestDb.PG.assumeRunning();
         tables(TestDb.PG);
         direct(TestDb.PG, "DROP TABLE IF EXISTS w_defer", "CREATE TABLE w_defer (id int, p int REFERENCES w_parent(id) DEFERRABLE INITIALLY DEFERRED)");
         open(TestDb.PG, "w", ALLOW, "[limits]\ntimeout_seconds = 2\n");
@@ -545,7 +542,6 @@ class ChangesTest {
     }
 
     @Test void sqliteNeverCreatesTheFile() throws Exception {
-        TestDb.SQLITE.assumeRunning();
         open(TestDb.SQLITE, "w", ALLOW, "");
         failsWith(ErrorCode.CONNECTION_FAILED, () -> change("w", "CREATE TABLE a (id int)", null));
         assertFalse(Files.exists(dir.resolve("w.db")));

@@ -8,8 +8,8 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import org.eclipse.aether.artifact.Artifact;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 
 class CatalogTest {
@@ -43,8 +43,8 @@ class CatalogTest {
         }
     }
 
-    /** 一緒に要るjarが、全部一覧に載っていること。Maven Centralにつなぐので、版を上げたときだけ流す: -Dnetwork=true */
-    @EnabledIfSystemProperty(named = "network", matches = "true")
+    /** 一緒に要るjarが、全部一覧に載っていること。Maven Centralにつなぐので、版を上げたときだけ ./gradlew networkTest で流す。 */
+    @Tag("network")
     @Test void everyCompanionIsPinned(@TempDir Path cache) {
         List<String> problems = Catalog.ALL.parallelStream().map(c -> {
             try (MavenDownload m = new MavenDownload("https://repo.maven.apache.org/maven2/", cache.resolve(c.name()))) {

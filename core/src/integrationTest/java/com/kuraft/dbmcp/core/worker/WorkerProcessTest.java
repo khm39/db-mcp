@@ -293,12 +293,11 @@ class WorkerProcessTest {
     }
 
     @Test void refusesBadStarts() throws Exception {
-        TestDb.PG.assumeRunning();
         Map<String, Object> hello = new HashMap<>(TestDb.PG.hello());
         hello.put("jars", List.of(Map.of("path", TestDb.PG.jarPath().toString(), "sha256", "00")));
         assertEquals(ErrorCode.DRIVER_FAILED, assertThrows(DbmcpException.class,
                 () -> new WorkerProcess(TestDb.workerJar(), hello, Map.of(), T, TestDb.work())).code);
-        try (WorkerProcess w = TestDb.PG.start(TestDb.PG.url, "ro", "wrong-password")) {
+        try (WorkerProcess w = TestDb.PG.start(TestDb.PG.url(), "ro", "wrong-password")) {
             DbmcpException e = fails(w, query("SELECT 1"));
             assertEquals(ErrorCode.CONNECTION_FAILED, e.code);
             assertFalse(e.getMessage().contains("wrong-password"));

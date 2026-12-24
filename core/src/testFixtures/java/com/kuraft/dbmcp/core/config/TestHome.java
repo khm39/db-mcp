@@ -25,9 +25,10 @@ public final class TestHome {
         String sha = TestDb.sha256(db.jarPath());
         Path dir = home.drivers().resolve(sha);
         Files.createDirectories(dir);
-        if (!Files.exists(dir.resolve(db.jar))) Files.copy(db.jarPath(), dir.resolve(db.jar));
+        String jar = db.jarPath().getFileName().toString();
+        if (!Files.exists(dir.resolve(jar))) Files.copy(db.jarPath(), dir.resolve(jar));
         SecureFiles.write(home.driverConfig(name), new DriverConfig(name, db.driverClass, db.profile, "test", "none",
-                java.util.List.of(new DriverConfig.Jar(db.jar, sha))).toToml());
+                java.util.List.of(new DriverConfig.Jar(jar, sha))).toToml());
     }
 
     public void toml(String name, String text) throws Exception { SecureFiles.write(home.connectionConfig(name), text); }
