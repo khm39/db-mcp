@@ -131,8 +131,12 @@ final class Change {
         Long expected = limit("expectedRows"), max = limit("maxChangedRows");
         Long approvedOthers = limit("approvedOtherRows"), approvedEmptied = limit("approvedEmptiedRows");
         if (reversible && kind.equals("data") && expected != null && expected != changed) return "expected";
-        if (emptied != null && emptied.rows() == null) return commit && !flag("unknownIsApproved") ? "unknown" : null;
-        long all = changed + (others == null ? 0 : others) + (emptied == null ? 0 : emptied.rows());
+        if (emptied != null && emptied.rows() == null) {
+            if (approvedEmptied != null) return "approved"; // 人が見た行数があるのに、数えられなくなった
+            return commit && !flag("unknownIsApproved") ? "unknown" : null;
+        }
+        // CREATE TABLE AS でも件数を返すDBがあるが、もとからある行が変わるわけではない。
+        long all = (kind.equals("data") ? changed : 0) + (others == null ? 0 : others) + (emptied == null ? 0 : emptied.rows());
         if (max != null && all > max) return "limit";
         if (approvedOthers != null && others != null && !approvedOthers.equals(others)) return "approved";
         if (approvedEmptied != null && emptied != null && !approvedEmptied.equals(emptied.rows())) return "approved";

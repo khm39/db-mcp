@@ -27,7 +27,12 @@ final class Values {
 
     private Values() {}
 
+    /** バイナリは、大きさだけを返す。 */
     static Map<String, Object> read(ResultSet rs, int maxRows, int maxBytes, int maxValueChars, boolean typedByValue) throws SQLException {
+        return read(rs, maxRows, maxBytes, new Reader(maxValueChars, false), typedByValue);
+    }
+
+    static Map<String, Object> read(ResultSet rs, int maxRows, int maxBytes, Reader reader, boolean typedByValue) throws SQLException {
         ResultSetMetaData meta = rs.getMetaData();
         int count = meta.getColumnCount();
         List<Map<String, Object>> columns = new ArrayList<>();
@@ -50,7 +55,7 @@ final class Values {
             List<Object> row = new ArrayList<>(count);
             long rowBytes = 2;
             for (int i = 1; i <= count; i++) {
-                Object value = typedByValue ? value(rs.getObject(i), maxValueChars) : value(rs, i, types[i - 1], maxValueChars);
+                Object value = typedByValue ? reader.value(rs.getObject(i)) : reader.value(rs, i, types[i - 1]);
                 rowBytes += size(value);
                 row.add(value);
             }
@@ -77,48 +82,68 @@ final class Values {
         return all;
     }
 
-    /** 値そのものの型で決める。列の型は当てにならない製品で使う。 */
-    private static Object value(Object o, int maxChars) {
-        return switch (o) {
-            case null -> null;
-            case Number n -> number(n.toString());
-            case byte[] b -> binary(b.length);
-            default -> {
-                String s = o.toString();
-                yield s.length() <= maxChars ? s : cutNote(s, maxChars, s.length());
-            }
-        };
-    }
+    /** 1つの値の読み方。binaries なら、バイナリの中身も、パラメータと同じ形（Base64）で読む。 */
+    record Reader(int maxChars, boolean binaries) {
+        /** 値そのものの型で決める。列の型は当てにならない製品で使う。 */
+        Object value(Object o) {
+            return switch (o) {
+                case null -> null;
+                case Number n -> number(n.toString());
+                case byte[] b -> binary(b);
+                default -> {
+                    String s = o.toString();
+                    yield s.length() <= maxChars ? s : cutNote(s, maxChars, s.length());
+                }
+            };
+        }
 
-    private static Object value(ResultSet rs, int i, int type, int maxChars) throws SQLException {
-        switch (type) {
-            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT, Types.DECIMAL, Types.NUMERIC,
-                    Types.REAL, Types.FLOAT, Types.DOUBLE:
-                return number(rs.getString(i));
-            case Types.BOOLEAN, Types.BIT: {
-                Object o = rs.getObject(i);
-                if (o == null || o instanceof Boolean) return o;
-                if (o instanceof byte[] b) return "b'" + new BigInteger(1, b).toString(2) + "'";
-                return rs.getString(i);
+        Object value(ResultSet rs, int i, int type) throws SQLException {
+            switch (type) {
+                case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT, Types.DECIMAL, Types.NUMERIC,
+                        Types.REAL, Types.FLOAT, Types.DOUBLE:
+                    return number(rs.getString(i));
+                case Types.BOOLEAN, Types.BIT: {
+                    Object o = rs.getObject(i);
+                    if (o == null || o instanceof Boolean) return o;
+                    if (o instanceof byte[] b) return "b'" + new BigInteger(1, b).toString(2) + "'";
+                    return rs.getString(i);
+                }
+                case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY: {
+                    byte[] b = rs.getBytes(i);
+                    return b == null ? null : binary(b);
+                }
+                case Types.BLOB: {
+                    Blob b = rs.getBlob(i);
+                    return b == null ? null : fits(b.length()) ? binary(b.getBytes(1, (int) b.length())) : onlySize(b.length());
+                }
+                case Types.CLOB, Types.NCLOB: {
+                    Clob c = rs.getClob(i);
+                    if (c == null) return null;
+                    long length = c.length();
+                    return length <= maxChars ? c.getSubString(1, (int) length) : cutNote(c.getSubString(1, maxChars), maxChars, length);
+                }
+                default: {
+                    String s = rs.getString(i);
+                    return s == null || s.length() <= maxChars ? s : cutNote(s, maxChars, s.length());
+                }
             }
-            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY: {
-                byte[] b = rs.getBytes(i);
-                return b == null ? null : binary(b.length);
-            }
-            case Types.BLOB: {
-                Blob b = rs.getBlob(i);
-                return b == null ? null : binary(b.length());
-            }
-            case Types.CLOB, Types.NCLOB: {
-                Clob c = rs.getClob(i);
-                if (c == null) return null;
-                long length = c.length();
-                return length <= maxChars ? c.getSubString(1, (int) length) : cutNote(c.getSubString(1, maxChars), maxChars, length);
-            }
-            default: {
-                String s = rs.getString(i);
-                return s == null || s.length() <= maxChars ? s : cutNote(s, maxChars, s.length());
-            }
+        }
+
+        private boolean fits(long bytes) { return binaries && (bytes + 2) / 3 * 4 <= maxChars; }
+
+        private Map<String, Object> binary(byte[] b) {
+            if (!fits(b.length)) return onlySize(b.length);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("type", "binary");
+            m.put("value", Base64.getEncoder().encodeToString(b));
+            return m;
+        }
+
+        private static Map<String, Object> onlySize(long bytes) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("type", "binary");
+            m.put("bytes", bytes);
+            return m;
         }
     }
 
@@ -139,12 +164,8 @@ final class Values {
         }
     }
 
-    private static Map<String, Object> binary(long bytes) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("type", "binary");
-        m.put("bytes", bytes);
-        return m;
-    }
+    /** 長すぎて、全体を読まなかった値か。 */
+    static boolean isPartial(Object value) { return value instanceof Map<?, ?> m && !m.containsKey("value"); }
 
     /** 途中までの文字列。全体の長さも添える。 */
     private static Map<String, Object> cutNote(String s, int max, long full) {
@@ -163,7 +184,7 @@ final class Values {
 
     private static long size(Object value) {
         // JSONでのバイト数の上限の見積もり。制御文字は \\u0000 の形で6バイトになる。
-        if (value instanceof Map<?, ?> m && m.get("text") instanceof String text) return 48 + size(text);
+        if (value instanceof Map<?, ?> m && (m.containsKey("text") ? m.get("text") : m.get("value")) instanceof String text) return 48 + size(text);
         if (value instanceof String s) {
             long n = 3;
             for (int i = 0; i < s.length(); i++) {
@@ -177,15 +198,20 @@ final class Values {
 
     static void bind(PreparedStatement s, List<?> parameters, boolean typedByValue) throws SQLException, Failure {
         for (int i = 0; i < parameters.size(); i++) {
-            Object p = parameters.get(i);
-            // 小数を文字列として渡すドライバがあり、数と比べられなくなる。
-            if (typedByValue && p instanceof BigDecimal n) p = n.doubleValue();
             try {
-                bind(s, i + 1, p);
+                bind(s, i + 1, typedByValue ? withoutDecimal(parameters.get(i)) : parameters.get(i));
             } catch (DateTimeException | IllegalArgumentException | ArithmeticException e) {
                 throw new Failure("SQL_ERROR", "パラメータの" + (i + 1) + "番目を読めません: " + e.getMessage());
             }
         }
+    }
+
+    /** 小数や大きな整数を文字列として渡すドライバがあり、数と比べられなくなる。 */
+    private static Object withoutDecimal(Object p) {
+        if (p instanceof BigDecimal || p instanceof BigInteger) return ((Number) p).doubleValue();
+        if (p instanceof Map<?, ?> typed && "decimal".equals(typed.get("type")) && typed.get("value") != null)
+            return new BigDecimal(typed.get("value").toString()).doubleValue();
+        return p;
     }
 
     private static void bind(PreparedStatement s, int i, Object p) throws SQLException {

@@ -63,13 +63,20 @@ public final class ActivityLog {
                 } catch (DateTimeParseException e) {
                     continue;
                 }
-                try (Stream<Path> files = Files.list(day)) {
-                    for (Path f : files.filter(f -> f.toString().endsWith(".jsonl")).toList()) Files.deleteIfExists(f);
-                }
-                Files.deleteIfExists(day);
+                deleteDay(day);
             }
         } catch (IOException e) {
             // 消せなくても、読み書きは続けられる。
+        }
+    }
+
+    /** ほかのファイルが混ざっていれば、フォルダは残す。 */
+    private static void deleteDay(Path day) {
+        try (Stream<Path> files = Files.list(day)) {
+            for (Path f : files.filter(f -> f.toString().endsWith(".jsonl")).toList()) Files.deleteIfExists(f);
+            Files.deleteIfExists(day);
+        } catch (IOException e) {
+            // 1日分を消せなくても、ほかの日は消す。
         }
     }
 }

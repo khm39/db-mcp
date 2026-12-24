@@ -76,7 +76,7 @@ public record ChangeTargets(MatchedRows matched, List<String> emptied) {
 
         private MatchedRows matched(int verb) {
             int end = find(verb, t.size(), Set.of("RETURNING"));
-            if (find(verb, end, LIMITS) < end) return null;
+            if (find(verb, end, LIMITS) < end || labelsParameters()) return null;
             boolean update = t.get(verb).is("UPDATE");
             int target, targetEnd, others, othersEnd;
             int where = find(verb, end, Set.of("WHERE"));
@@ -112,6 +112,17 @@ public record ChangeTargets(MatchedRows matched, List<String> emptied) {
                 number++;
             }
             return new MatchedRows(b.toString(), parameters, joined);
+        }
+
+        /** ?1 や :id のように、番号や名前の付いたパラメータがあるか。書いた順に渡すとは限らないので、一部だけを抜き出せない。 */
+        private boolean labelsParameters() {
+            for (int i = 0; i < t.size(); i++) {
+                if (t.get(i).type() == Type.WORD && sql.charAt(t.get(i).start()) == '$') return true;
+                if (i + 1 == t.size() || t.get(i + 1).type() != Type.WORD || t.get(i + 1).start() != t.get(i).end()) continue;
+                boolean cast = i > 0 && t.get(i - 1).symbol(':') && t.get(i - 1).end() == t.get(i).start(); // PostgreSQLの ::
+                if (t.get(i).symbol('?') || t.get(i).symbol('@') || t.get(i).symbol(':') && !cast) return true;
+            }
+            return false;
         }
 
         /** UPDATE … SET … の後ろの FROM。IS DISTINCT FROM の FROM は違う。 */

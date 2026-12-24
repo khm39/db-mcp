@@ -22,6 +22,7 @@ class ChangeTargetsTest {
         matches("UPDATE t x SET a = ? FROM (SELECT ? AS b) u WHERE x.b = u.b", "SELECT x.* FROM t x, (SELECT ? AS b) u WHERE x.b = u.b", 1);
         matches("UPDATE t SET a = b IS DISTINCT FROM c WHERE d = ?", "SELECT * FROM t WHERE d = ?", 0);
         matches("WITH w AS (SELECT ? AS b) UPDATE t SET a = ? WHERE c IN (SELECT b FROM w)", "WITH w AS (SELECT ? AS b) SELECT * FROM t WHERE c IN (SELECT b FROM w)", 0);
+        matches("DELETE FROM t WHERE a = ?::int AND b = c::text", "SELECT * FROM t WHERE a = ?::int AND b = c::text", 0);
         matches("DELETE FROM t WHERE data ?? 'k' AND a = ?", "SELECT * FROM t WHERE data ?? 'k' AND a = ?", 0);
     }
 
@@ -29,6 +30,8 @@ class ChangeTargetsTest {
         for (String sql : List.of("INSERT INTO t VALUES (1)", "MERGE INTO t USING s ON 1 = 1 WHEN MATCHED THEN DELETE", "DELETE FROM t WHERE a = 1 ORDER BY b LIMIT 1", "UPDATE a, b SET a.x = b.x",
                 "UPDATE a JOIN b ON a.i = b.i SET a.x = 1", "DELETE t FROM t JOIN u ON 1 = 1", "WITH w AS (SELECT 1) INSERT INTO t SELECT * FROM w", "UPDATE t WHERE a = 1", "DELETE FROM"))
             assertNull(ChangeTargets.read(sql, POSTGRESQL).matched(), sql);
+        for (String sql : List.of("UPDATE t SET a = ?2 WHERE b = ?1", "UPDATE t SET a = :a WHERE b = :b", "DELETE FROM t WHERE b = @b", "DELETE FROM t WHERE b = $b"))
+            assertNull(ChangeTargets.read(sql, SQLITE).matched(), sql);
         assertNull(ChangeTargets.read("DELETE FROM t WHERE a = '\\' AND b = '", MYSQL).matched(), "読み方が1つに決まらない");
     }
 

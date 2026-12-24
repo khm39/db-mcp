@@ -42,7 +42,7 @@ final class MatchedRows {
     /** 初めの何行か。読めなければ null。 */
     Map<String, Object> sample(List<?> sets, int rows, int maxBytes, int maxValueChars) throws SQLException, Failure {
         try {
-            return read(sets, rows, maxBytes, maxValueChars);
+            return read(sets, rows, maxBytes, new Values.Reader(maxValueChars, false));
         } catch (Unreadable e) {
             return null;
         }
@@ -52,7 +52,7 @@ final class MatchedRows {
     Map<String, Object> save(List<?> sets, int maxRows, Path file) throws SQLException, Failure {
         Map<String, Object> rows;
         try {
-            rows = read(sets, maxRows, MAX_SAVED_BYTES, MAX_SAVED_VALUE);
+            rows = read(sets, maxRows, MAX_SAVED_BYTES, new Values.Reader(MAX_SAVED_VALUE, true));
         } catch (Unreadable e) {
             return Map.of("savedRowsProblem", "変更前の行を読めなかったので、残していません: " + e.getMessage());
         }
@@ -68,6 +68,7 @@ final class MatchedRows {
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("savedRows", all.size());
         if (rows.get("truncatedBy") != null) r.put("savedRowsProblem", "変更前の行は多いので、初めの " + all.size() + " 行だけを残しました");
+        else if (all.stream().anyMatch(row -> ((List<?>) row).stream().anyMatch(Values::isPartial))) r.put("savedRowsProblem", "変更前の行に長すぎる値があり、その値は全体を残していません");
         return r;
     }
 
@@ -75,7 +76,7 @@ final class MatchedRows {
         Unreadable(String message) { super(message, null, false, false); }
     }
 
-    private Map<String, Object> read(List<?> sets, int maxRows, int maxBytes, int maxValueChars) throws SQLException, Failure, Unreadable {
+    private Map<String, Object> read(List<?> sets, int maxRows, int maxBytes, Values.Reader reader) throws SQLException, Failure, Unreadable {
         // PostgreSQLでは、失敗するとトランザクションの全体が使えなくなるので、ここまで戻せるようにする。
         Savepoint before = c.getAutoCommit() ? null : c.setSavepoint();
         try (PreparedStatement s = c.prepareStatement(sql)) {
@@ -86,7 +87,7 @@ final class MatchedRows {
                 Values.bind(s, numbers.stream().map(n -> ((List<?>) set).get((Integer) n)).toList(), profile.typedByValue());
                 Map<String, Object> part;
                 try (ResultSet rs = s.executeQuery()) {
-                    part = Values.read(rs, left, maxBytes, maxValueChars, profile.typedByValue());
+                    part = Values.read(rs, left, maxBytes, reader, profile.typedByValue());
                 }
                 all = Values.merge(all, part);
                 left = maxRows - ((List<?>) all.get("rows")).size();

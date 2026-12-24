@@ -89,10 +89,10 @@ final class LogView {
     }
 
     private static void print(Home home, Map<String, Object> r, Consumer<String> out) {
-        String result = Boolean.TRUE.equals(r.get("committed")) ? "" : "（取り消し）";
+        String result = Boolean.TRUE.equals(r.get("committed")) ? "" : Boolean.FALSE.equals(r.get("committed")) ? "（取り消し）" : "（確定したかは不明）";
         List<String> line = new ArrayList<>();
         line.add(OffsetDateTime.parse((String) r.get("time")).format(DateTimeFormatter.ofPattern("HH:mm:ss")));
-        line.add(r.get("connection") == null ? "-" : r.get("connection").toString());
+        line.add(r.get("connection") == null ? "-" : clean(r.get("connection")));
         line.add(r.get("tool").toString());
         if (r.get("decision") != null) line.add(r.get("decision").toString());
         if (r.get("rows") != null) line.add(r.get("rows") + "行");

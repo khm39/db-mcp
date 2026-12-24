@@ -288,6 +288,28 @@ class ServiceTest {
         assertEquals("PostgreSQL", test.get("product"));
     }
 
+    /** 入れ直したパスワードや、取り直した一時的なパスワードを、すぐに使う。 */
+    @Test void aNewPasswordIsUsedAfterAFailure() throws Exception {
+        Entry e = t.connection("pw", "postgresql", TestDb.PG.url, "ro", "wrong-password", "");
+        assertEquals(ErrorCode.CONNECTION_FAILED, fails(() -> query("pw", null, "SELECT 1")));
+        new dbmcp.core.secret.Vault(t.home).put(t.key, e.config(), dbmcp.core.config.ConnectionConfig.Use.READ, "ro-secret-pw".toCharArray());
+        assertEquals("[[1]]", query("pw", null, "SELECT 1").get("rows").toString());
+    }
+
+    @Test void aNewConfigurationDoesNotStopARunningCall() throws Exception {
+        CompletableFuture<Object> running = CompletableFuture.supplyAsync(() -> {
+            try {
+                return query("pg", null, "SELECT 1 FROM pg_sleep(2)").get("rows");
+            } catch (DbmcpException x) {
+                return x.code + x.getMessage();
+            }
+        });
+        Thread.sleep(1500);
+        t.connection("pg", "postgresql", TestDb.PG.url, "ro", "ro-secret-pw", "[limits]\nmax_rows = 5\n");
+        assertEquals("[[2]]", query("pg", null, "SELECT 2").get("rows").toString());
+        assertEquals("[[1]]", running.get().toString());
+    }
+
     @Test void oneLineHidesNothing() {
         assertEquals("SELECT \uFFFD1", Text.oneLine("SELECT\n\t \u202E1", 50));
         assertEquals("ああ …", Text.oneLine("あああ", 5));

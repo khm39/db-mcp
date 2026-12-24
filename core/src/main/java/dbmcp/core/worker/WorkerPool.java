@@ -33,9 +33,38 @@ public final class WorkerPool implements AutoCloseable {
     private boolean closed;
 
     private static final class Slot {
-        WorkerProcess process;
-        String fingerprint;
+        Worker worker;
         int users;
+    }
+
+    /** 動いているプロセス。使うのをやめると決めても、実行中の依頼が終わるまでは閉じない。 */
+    private static final class Worker {
+        final WorkerProcess process;
+        final String fingerprint;
+        private int users;
+        private boolean retired;
+
+        Worker(WorkerProcess process, String fingerprint) {
+            this.process = process;
+            this.fingerprint = fingerprint;
+        }
+
+        /** 使い始める。もう使えなければ false。 */
+        synchronized boolean enter() {
+            if (retired || !process.isAlive()) return false;
+            users++;
+            return true;
+        }
+
+        synchronized void leave() {
+            users--;
+            if (retired && users == 0) process.close();
+        }
+
+        synchronized void retire() {
+            retired = true;
+            if (users == 0) process.close();
+        }
     }
 
     public interface Work<T> { T run(WorkerProcess process) throws DbmcpException; }
@@ -60,7 +89,7 @@ public final class WorkerPool implements AutoCloseable {
         try {
             if (turn != null && !(locked = turn.tryLock(queueLimit.toMillis(), TimeUnit.MILLISECONDS)))
                 throw new DbmcpException(ErrorCode.BUSY, "順番が回ってきませんでした（" + queueLimit.toSeconds() + "秒）");
-            return work.run(process(slot, e, use));
+            return run(worker(slot, e, use), work);
         } catch (InterruptedException x) {
             Thread.currentThread().interrupt();
             throw new DbmcpException(ErrorCode.CANCELLED, "待っている間に止められました");
@@ -70,15 +99,31 @@ public final class WorkerPool implements AutoCloseable {
         }
     }
 
-    private WorkerProcess process(Slot slot, Entry e, Use use) throws DbmcpException {
+    private static <T> T run(Worker worker, Work<T> work) throws DbmcpException {
+        try {
+            return work.run(worker.process);
+        } catch (DbmcpException x) {
+            // パスワードが変わったのかもしれない。プロセスには始めに1回だけ渡すので、次は取り出すところからやり直す。
+            if (x.code == ErrorCode.CONNECTION_FAILED) worker.retire();
+            throw x;
+        } finally {
+            worker.leave();
+        }
+    }
+
+    /** 使い始めたものを返す。終わったら leave を呼ぶ。 */
+    private Worker worker(Slot slot, Entry e, Use use) throws DbmcpException {
         synchronized (slot) {
             String now = Approvals.fingerprint(e);
-            if (slot.process != null && slot.process.isAlive() && now.equals(slot.fingerprint)) return slot.process;
-            if (slot.process != null) slot.process.close();
-            slot.process = null;
-            slot.process = start(e, use);
-            slot.fingerprint = now;
-            return slot.process;
+            if (slot.worker != null) {
+                if (now.equals(slot.worker.fingerprint) && slot.worker.enter()) return slot.worker;
+                slot.worker.retire();
+                slot.worker = null;
+            }
+            Worker started = new Worker(start(e, use), now);
+            if (!started.enter()) throw new DbmcpException(ErrorCode.DRIVER_FAILED, "ドライバ用プロセスが、始めてすぐに終わりました");
+            slot.worker = started;
+            return started;
         }
     }
 
@@ -112,8 +157,8 @@ public final class WorkerPool implements AutoCloseable {
             synchronized (slots) {
                 if (closed) return;
                 slots.values().removeIf(s -> {
-                    if (s.users > 0 || s.process == null || s.process.isAlive() && !s.process.isIdle(IDLE)) return false;
-                    s.process.close();
+                    if (s.users > 0 || s.worker == null || s.worker.process.isAlive() && !s.worker.process.isIdle(IDLE)) return false;
+                    s.worker.retire();
                     return true;
                 });
             }
@@ -123,7 +168,7 @@ public final class WorkerPool implements AutoCloseable {
     @Override public void close() {
         synchronized (slots) {
             closed = true;
-            slots.values().forEach(s -> { if (s.process != null) s.process.close(); });
+            slots.values().forEach(s -> { if (s.worker != null) s.worker.process.close(); });
             slots.clear();
         }
     }

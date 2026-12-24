@@ -209,6 +209,7 @@ final class Changes {
         addLimits(p, request);
         request.put("commit", true);
         request.put("generatedKeys", p.statement.values() && !p.statement.returning());
+        p.record.remove("committed"); // 確認の前に試したときのもの。ここからは、結果が分かるまで書かない
         Path values = journal.beforeChange(p.e, p.record, p.request.parameterSets);
         if (values != null) request.put("valuesFile", values.toString());
         boolean keep = false;
@@ -253,7 +254,7 @@ final class Changes {
                 mismatches.stopped(p.e.name(), p.request);
                 yield new DbmcpException(ErrorCode.ROW_COUNT_MISMATCH, "見込みは " + p.request.expectedRows + " 行でしたが、実際は " + reply.count() + "でした");
             }
-            case "approved" -> new DbmcpException(ErrorCode.APPROVED_COUNT_CHANGED, "利用者が確認した後で件数が変わり、" + reply.count() + "になりました");
+            case "approved" -> new DbmcpException(ErrorCode.APPROVED_COUNT_CHANGED, "利用者が確認した後で件数が変わりました。今の件数: " + reply.count());
             case "limit" -> new DbmcpException(ErrorCode.TOO_MANY_ROWS, "変わる行が " + reply.count() + "で、上限の " + p.maxChanged() + " 行を超えます");
             case "unknown" -> new DbmcpException(ErrorCode.ROW_COUNT_UNKNOWN, "消える行数を数えられません。書き込み用アカウントで表を読めないか、表の名前が分からない書き方です");
             default -> throw new IllegalStateException("知らない理由です: " + reply.stopped());
@@ -276,8 +277,10 @@ final class Changes {
             });
         } catch (DbmcpException x) {
             if (x.code == ErrorCode.PREVIEW_UNAVAILABLE) accounts.forgetReversible(p.e); // 調べた後で、表の作りが変わった
+            if (commit && !sent[0]) p.record.put("committed", false);
             if (!commit || !sent[0] || x.code == ErrorCode.OUTCOME_UNKNOWN) throw x;
             if (died[0]) throw new DbmcpException(ErrorCode.OUTCOME_UNKNOWN, "答えが届く前に、ドライバ用プロセスが終わりました（" + x.getMessage() + "）");
+            if (p.reversible) p.record.put("committed", false);
             String now = p.reversible ? "。変更は確定していません" : "。取り消せない変更なので、途中まで変わっている可能性があります";
             throw new DbmcpException(x.code, x.getMessage() + now, x.command, x.sqlState, x.vendorCode);
         }

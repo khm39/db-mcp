@@ -580,4 +580,73 @@ class ChangesTest {
         System.out.println(db + ": 下見できた数 " + worked);
         assertTrue(worked > 120, "" + worked);
     }
+
+    /** DBが件数を返す表の作成（CREATE TABLE AS）を、データの変更の上限で止めない。 */
+    @Test void creatingATableFromRowsIsNotLimited() throws Exception {
+        tables(TestDb.PG);
+        open(TestDb.PG, "w", ALLOW, "[limits]\nmax_changed_rows = 10\n");
+        String sql = "CREATE TABLE w_new AS SELECT g AS id FROM generate_series(1, 20) g";
+        assertNull(preview("w", sql).get("changedRowCount"));
+        assertEquals(true, change("w", sql, null).get("committed"));
+        assertEquals("[[20]]", s.query(caller(null), "w", "SELECT count(*) FROM w_new", List.of(), 1).get("rows").toString());
+    }
+
+    /** 人が件数を見た後で数えられなくなったら、確定しない。 */
+    @Test void aCountThatBecomesUnknownIsNotApproved() throws Exception {
+        tables(TestDb.PG);
+        open(TestDb.PG, "ask", ASK, "");
+        whileAsking = () -> {
+            try {
+                direct(TestDb.PG, "REVOKE SELECT ON w_child FROM rw");
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        failsWith(ErrorCode.APPROVED_COUNT_CHANGED, () -> change("ask", "TRUNCATE w_child", null));
+        assertTrue(asked.getFirst().contains("6 行が消えます"), asked.getFirst());
+        direct(TestDb.PG, "GRANT SELECT ON w_child TO rw");
+        assertTrue(all("ask").contains("[6, 2]"));
+    }
+
+    /** 確認の前に試した結果を、実行の結果として記録しない。 */
+    @Test void theTrialIsNotRecordedAsTheOutcome() throws Exception {
+        tables(TestDb.PG);
+        open(TestDb.PG, "ask", ASK, "");
+        whileAsking = () -> CompletableFuture.delayedExecutor(1200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .execute(() -> ProcessHandle.current().children().forEach(ProcessHandle::destroyForcibly));
+        failsWith(ErrorCode.OUTCOME_UNKNOWN, () -> change("ask", "UPDATE w_parent SET n = 5 WHERE id = 1 AND pg_sleep(2.5) IS NOT NULL", 1));
+        assertTrue(logs().contains("OUTCOME_UNKNOWN"));
+        assertFalse(logs().contains("\"committed\":false"), logs());
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"PG", "SQLITE", "H2"})
+    void keepsBinaryValues(TestDb db) throws Exception {
+        tables(db);
+        direct(db, "CREATE TABLE w_new (id int, b " + (db == TestDb.PG ? "bytea" : db == TestDb.H2 ? "varbinary(100)" : "blob") + ")");
+        open(db, "w", ALLOW, "");
+        change("w", "INSERT INTO w_new VALUES (?, ?)", 1, 1, Map.of("type", "binary", "value", "AAECAw=="));
+        change("w", "UPDATE w_new SET b = NULL WHERE id = 1", 1);
+        assertTrue(keptValues().contains("[1,{\"type\":\"binary\",\"value\":\"AAECAw==\"}]"), keptValues());
+        change("w", "UPDATE w_new SET b = ? WHERE id = 1", 1, Map.of("type", "binary", "value", "AAECAw=="));
+        assertTrue(preview("w", "DELETE FROM w_new WHERE id = 1").get("sampleRows").toString().contains("bytes=4"), "AIには中身を返さない");
+    }
+
+    /** SQLiteは、小数を文字列として渡すと、式と比べられない。 */
+    @Test void typedValuesOnSqlite() throws Exception {
+        tables(TestDb.SQLITE);
+        open(TestDb.SQLITE, "w", ALLOW, "");
+        for (Object p : new Object[] {new java.math.BigDecimal("4.5"), Map.of("type", "decimal", "value", "4.5"), new java.math.BigInteger("1"), Map.of("type", "integer", "value", "1")})
+            assertEquals("[[1]]", s.query(caller(null), "w", "SELECT 3 * 2 > ?", Arrays.asList(p), 1).get("rows").toString(), p.toString());
+        assertEquals("[[1]]", s.query(caller(null), "w", "SELECT 3 * 2 < ?", List.of(new java.math.BigInteger("99999999999999999999")), 1).get("rows").toString());
+    }
+
+    @Test void labelledParametersOnSqlite() throws Exception {
+        tables(TestDb.SQLITE);
+        open(TestDb.SQLITE, "w", ALLOW, "");
+        Map<String, Object> p = preview("w", "UPDATE w_parent SET n = ?2 WHERE id = ?1", 3, 4);
+        assertEquals(1, ((Number) p.get("changedRowCount")).intValue());
+        assertNull(p.get("sampleRows"), "番号や名前の付いたパラメータでは、変わる行を抜き出せない");
+        assertNull(preview("w", "UPDATE w_parent SET n = :n WHERE id = :id", 4, 3).get("sampleRows"));
+    }
 }
