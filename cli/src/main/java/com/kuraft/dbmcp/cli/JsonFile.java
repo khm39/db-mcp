@@ -3,6 +3,8 @@ package com.kuraft.dbmcp.cli;
 import com.kuraft.dbmcp.cli.Terminal.Stop;
 import com.kuraft.dbmcp.core.config.SecureFiles;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,13 +46,22 @@ final class JsonFile {
         this.before = read();
         try {
             // Windowsのエディタなどが、先頭に見えない印（BOM）を付けることがある。
-            this.root = parse(before == null ? "" : new String(before, StandardCharsets.UTF_8).replaceFirst("^\\uFEFF", ""));
+            this.root = parse(before == null ? "" : decode(before).replaceFirst("^\\uFEFF", ""));
         } catch (UnusableException e) {
             throw e.in(path);
         }
     }
 
     private byte[] read() throws IOException { return Files.exists(path) ? Files.readAllBytes(path) : null; }
+
+    /** UTF-8でない字を読み替えると、書き戻したときに、ほかの設定の字が壊れる。 */
+    private static String decode(byte[] content) throws UnusableException {
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content)).toString();
+        } catch (CharacterCodingException e) {
+            throw new UnusableException("文字コードがUTF-8ではありません");
+        }
+    }
 
     static ObjectNode parse(String text) throws UnusableException {
         try {

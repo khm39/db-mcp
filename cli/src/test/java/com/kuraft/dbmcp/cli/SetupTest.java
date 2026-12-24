@@ -61,4 +61,14 @@ class SetupTest {
         assertEquals(JsonFile.parse("{}"), JsonFile.parse(Files.readString(settings)));
         assertEquals(OTHER, Files.readString(registrations), "別のサーバーの登録には触らない");
     }
+
+    @Test void aBrokenFileOfAnotherAppDoesNotTrapTheRegistration() throws Exception {
+        Path desktop = ClaudeDesktop.files(System.getProperty("os.name"), Map.of(), dir).getFirst();
+        Files.createDirectories(desktop.getParent());
+        Files.writeString(desktop, "{");
+        Terminal.Stop x = assertThrows(Terminal.Stop.class, () -> setup.remove(Set.of(), yes()));
+        assertTrue(x.getMessage().contains("--client") && x.getMessage().contains("claude-code"), x.getMessage());
+        setup.remove(Set.of(Client.CLAUDE_CODE), yes());
+        assertEquals(JsonFile.parse("{}"), JsonFile.parse(Files.readString(settings)));
+    }
 }

@@ -125,7 +125,15 @@ final class Setup {
         Map<App, Plan> plans = new LinkedHashMap<>();
         for (Map.Entry<Client, App> e : apps.entrySet()) {
             if (!clients.isEmpty() && !clients.contains(e.getKey())) continue;
-            Plan p = plan(e.getValue(), App::remove);
+            Plan p;
+            try {
+                p = plan(e.getValue(), App::remove);
+            } catch (Stop x) {
+                // 使っていないアプリの設定が壊れているだけで、ほかのアプリから外せなくなることを防ぐ。
+                if (!clients.isEmpty()) throw x;
+                throw new Stop(x.getMessage() + "\nほかのアプリからだけ外すときは、--remove に --client を付けて、"
+                        + String.join("、", apps.keySet().stream().filter(c -> c != e.getKey()).map(Client::toString).toList()) + " のように指定してください");
+            }
             if (!p.empty()) plans.put(e.getValue(), p);
         }
         if (plans.isEmpty()) {

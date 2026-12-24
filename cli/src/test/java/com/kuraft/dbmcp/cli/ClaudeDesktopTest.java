@@ -86,4 +86,22 @@ class ClaudeDesktopTest {
         assertThrows(Terminal.Stop.class, () -> plan.apply(x -> {}));
         assertEquals("{\"a\": 1}", Files.readString(f));
     }
+
+    @Test void writesOnceWhenTwoPathsLeadToTheSameFile() throws Exception {
+        Path real = Files.createDirectories(dir.resolve("real")), link = Files.createSymbolicLink(dir.resolve("link"), real);
+        ClaudeDesktop both = app(real.resolve(FILE), link.resolve(FILE));
+        both.install().apply(x -> {});
+        assertEquals(Registration.OK, both.registration());
+        both.remove().apply(x -> {});
+        assertEquals(Registration.MISSING, both.registration());
+    }
+
+    /** 読めない字を別の字に置き換えて書き戻すと、ほかのサーバーの設定が壊れる。 */
+    @Test void leavesFilesThatAreNotUtf8() throws Exception {
+        Path f = dir.resolve(FILE);
+        byte[] before = "{\"mcpServers\": {\"x\": {\"command\": \"C:/\u00e9\"}}}".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        Files.write(f, before);
+        assertThrows(JsonFile.UnusableException.class, () -> app(f).install());
+        assertArrayEquals(before, Files.readAllBytes(f));
+    }
 }

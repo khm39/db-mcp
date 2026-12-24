@@ -56,4 +56,11 @@ class CliTest {
         String script = run("completion").out;
         assertTrue(script.contains("review") && script.contains("--write-test"), script);
     }
+
+    /** シェルの変数の名前に日本語が混ざると、読み込んだだけで構文エラーになる。 */
+    @Test void completionUsesOnlyNamesTheShellAccepts() {
+        String script = run("completion").out;
+        assertTrue(script.contains("(\"claude-code\" \"claude-desktop\" \"other\")"), script);
+        assertFalse(script.matches("(?s).*\\P{ASCII}\\w*_args.*"), script);
+    }
 }

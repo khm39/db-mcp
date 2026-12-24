@@ -89,7 +89,7 @@ final class ClaudeDesktop implements App {
         List<JsonFile> changed = new ArrayList<>();
         for (Path path : files) {
             JsonFile f = new JsonFile(path);
-            if (program.registration(f.root) != state) continue;
+            if (program.registration(f.root) != state || contains(changed, path)) continue;
             try {
                 edit.apply(f.root);
             } catch (UnusableException e) {
@@ -103,6 +103,17 @@ final class ClaudeDesktop implements App {
         return new Plan(steps, out -> {
             for (JsonFile f : changed) f.save(out);
         });
+    }
+
+    /** リンクなどで、別の場所に見えても同じファイルなら、1回だけ書く。2回目には、自分の書き込みを、ほかのプログラムのものと取り違える。 */
+    private static boolean contains(List<JsonFile> changed, Path path) throws IOException {
+        for (JsonFile f : changed) {
+            // まだないファイルは、フォルダが同じなら、書く先も同じになる。
+            boolean written = Files.exists(f.path) && Files.exists(path);
+            Path a = written ? f.path : f.path.getParent(), b = written ? path : path.getParent();
+            if (Files.exists(a) && Files.exists(b) && (written || f.path.getFileName().equals(path.getFileName())) && Files.isSameFile(a, b)) return true;
+        }
+        return false;
     }
 
     @Override public List<String> advice() {

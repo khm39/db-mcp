@@ -12,6 +12,8 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import picocli.AutoComplete;
 import picocli.CommandLine;
 import picocli.CommandLine.ArgGroup;
@@ -279,7 +281,10 @@ final class Cli implements Runnable {
 
         @Override public void run() {
             CommandLine out = spec.commandLine();
-            out.getOut().print(AutoComplete.bash(spec.root().name(), spec.root().commandLine()));
+            // picocli は paramLabel を変数の名前にも使うが、シェルの変数の名前に日本語は使えない。
+            String script = Pattern.compile("\\P{ASCII}+(?=_(option|pos_param)_args)").matcher(AutoComplete.bash(spec.root().name(), spec.root().commandLine()))
+                    .replaceAll(m -> m.group().chars().mapToObj(c -> "u%04x".formatted(c)).collect(Collectors.joining()));
+            out.getOut().print(script);
             out.getOut().flush();
         }
     }
