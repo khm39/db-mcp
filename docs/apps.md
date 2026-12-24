@@ -51,7 +51,7 @@ The Code tab also loads the servers registered here, but it takes permission rul
 
 ### Codex
 
-Add the TOML that `--client other` prints to `~/.codex/config.toml`. The Codex CLI, its IDE extension and the ChatGPT desktop app share this file. The settings hide `sync_session`, a tool that only Claude Code's hooks use, and let a call run longer than the longest SQL timeout.
+Add the TOML that `--client other` prints to `~/.codex/config.toml`. The Codex CLI, its IDE extension and the ChatGPT desktop app share this file. The settings hide `sync_session`, a tool that only Claude Code's hooks use, and let a call run long enough to try a change, wait for your answer and commit it.
 
 ### Other apps
 

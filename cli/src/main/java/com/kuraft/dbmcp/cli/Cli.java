@@ -134,10 +134,10 @@ final class Cli implements Runnable {
                 setup.remove(clients, context.terminal());
             } else if (mode.yes) {
                 if (clients.isEmpty()) throw new Stop("--yes を使うときは、登録先を --client で指定してください");
-                setup.install(clients, (question, fallback) -> true, System.out::println);
+                return setup.install(clients, (question, fallback) -> true, System.out::println) ? 0 : 1;
             } else {
                 Terminal t = context.terminal();
-                setup.install(clients.isEmpty() ? setup.choose(t) : clients, t::confirm, t::print);
+                return setup.install(clients.isEmpty() ? setup.choose(t) : clients, t::confirm, t::print) ? 0 : 1;
             }
             return 0;
         }

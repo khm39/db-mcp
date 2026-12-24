@@ -43,7 +43,8 @@ final class JsonFile {
         this.path = path;
         this.before = read();
         try {
-            this.root = parse(before == null ? "" : new String(before, StandardCharsets.UTF_8));
+            // Windowsのエディタなどが、先頭に見えない印（BOM）を付けることがある。
+            this.root = parse(before == null ? "" : new String(before, StandardCharsets.UTF_8).replaceFirst("^\\uFEFF", ""));
         } catch (UnusableException e) {
             throw e.in(path);
         }

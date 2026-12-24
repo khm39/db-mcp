@@ -22,11 +22,11 @@ final class OtherApps {
         return r;
     }
 
-    /** 1つのSQLは最長5分なので、それより長く待たせる。sync_session はClaude Codeのフック専用なので、AIに見せない。 */
+    /** 確認の要る変更は、試す（最長5分）、人の答えを待つ（最長10分）、確定する（最長5分）の順に進むので、その合計より長く待たせる。sync_session はClaude Codeのフック専用なので、AIに見せない。 */
     private static List<String> codex(List<String> command) {
         // JSONの文字列と配列は、TOMLでも同じ意味になる。
         JsonMapper json = JsonMapper.shared();
         return List.of("[mcp_servers." + Program.NAME + "]", "command = " + json.writeValueAsString(command.getFirst()),
-                "args = " + json.writeValueAsString(command.subList(1, command.size())), "tool_timeout_sec = 330", "disabled_tools = [\"sync_session\"]");
+                "args = " + json.writeValueAsString(command.subList(1, command.size())), "tool_timeout_sec = 1260", "disabled_tools = [\"sync_session\"]");
     }
 }

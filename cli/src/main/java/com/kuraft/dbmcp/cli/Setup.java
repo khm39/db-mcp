@@ -52,7 +52,8 @@ final class Setup {
             App app = e.getValue();
             try {
                 Registration r = app.registration();
-                if (r == Registration.MISSING && clients.isEmpty()) {
+                // 登録だけがなく、ルールやほかのファイルの登録が残っていれば、途中で止まった設定として知らせる。
+                if (r == Registration.MISSING && clients.isEmpty() && app.remove().empty()) {
                     out.accept("- " + app.label() + "には登録していません");
                     continue;
                 }
@@ -93,10 +94,10 @@ final class Setup {
         return r;
     }
 
-    /** 変えることを見せ、confirmed が true を返したら行う。 */
-    void install(Set<Client> clients, Confirmation confirmed, Consumer<String> out) throws IOException {
+    /** 変えることを見せ、confirmed が true を返したら行う。選んだアプリに登録できていれば true。 */
+    boolean install(Set<Client> clients, Confirmation confirmed, Consumer<String> out) throws IOException {
         Map<App, Plan> plans = new LinkedHashMap<>();
-        for (Map.Entry<Client, App> e : apps.entrySet()) if (clients.contains(e.getKey())) plans.put(e.getValue(), plan(e.getValue(), App::install));
+        for (Map.Entry<Client, App> e : apps.entrySet()) if (clients.contains(e.getKey())) plans.put(e.getValue(), plan(e.getValue(), Setup::installPlan));
         boolean copy = program.needsCopy();
         if (copy || plans.values().stream().anyMatch(p -> !p.empty())) {
             out.accept("次のことを行います。");
@@ -110,9 +111,11 @@ final class Setup {
         } else if (!plans.isEmpty()) {
             out.accept("変えるものはありません。設定は済んでいます。");
         }
-        if (!plans.isEmpty() && check(EnumSet.copyOf(clients), out))
+        boolean ok = plans.isEmpty() || check(EnumSet.copyOf(clients), out);
+        if (ok && !plans.isEmpty())
             out.accept("終わりました。登録したアプリは、開き直すと使えます。\n次は " + home.display(program.script()) + " connection add で接続先を追加してください。");
         if (clients.contains(Client.OTHER)) OtherApps.settings(program).forEach(out);
+        return ok;
     }
 
     interface Confirmation { boolean ask(String question, boolean fallback); }
@@ -146,11 +149,16 @@ final class Setup {
 
     private interface Planner { Plan of(App app) throws IOException, UnusableException; }
 
+    /** 同じ名前の別のサーバーは、上書きしない。外すときは、それに触らずに残りを外せるので、止めない。 */
+    private static Plan installPlan(App app) throws IOException, UnusableException {
+        if (app.registration() == Registration.OTHER)
+            throw new Stop(app.label() + "に、" + Program.NAME + " という名前で別のサーバーが登録されています。何も書いていません。\n先にそのサーバーの登録を外してください");
+        return app.install();
+    }
+
     /** 直せない設定が1つでもあれば、どのアプリにも書かないうちにやめる。 */
     private static Plan plan(App app, Planner planner) throws IOException {
         try {
-            if (app.registration() == Registration.OTHER)
-                throw new Stop(app.label() + "に、" + Program.NAME + " という名前で別のサーバーが登録されています。何も書いていません。\n先にそのサーバーの登録を外してください");
             return planner.of(app);
         } catch (UnusableException e) {
             throw new Stop(app.label() + "の設定を直せないので、何も書いていません: " + e.getMessage());

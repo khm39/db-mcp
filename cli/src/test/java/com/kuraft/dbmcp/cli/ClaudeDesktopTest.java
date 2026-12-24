@@ -70,6 +70,14 @@ class ClaudeDesktopTest {
         assertEquals(Registration.OTHER, app(f).registration());
     }
 
+    @Test void readsFilesThatStartWithAByteOrderMark() throws Exception {
+        Path f = dir.resolve(FILE);
+        Files.writeString(f, "\uFEFF{\"a\": 1}");
+        app(f).install().apply(x -> {});
+        assertEquals(Registration.OK, app(f).registration());
+        assertEquals(1, JsonFile.parse(Files.readString(f)).get("a").intValue());
+    }
+
     @Test void stopsWhenTheAppRewritesTheFileMeanwhile() throws Exception {
         Path f = dir.resolve(FILE);
         Files.writeString(f, "{}");
