@@ -36,6 +36,8 @@ tasks.shadowJar {
     }
 }
 
+val applicationJar = JarsProperty("db-mcp.test.jar", files(tasks.shadowJar))
+
 testing {
     suites {
         // できあがったjarを、利用者と同じように端末とMCPのクライアントから動かす試験。Dockerが要る
@@ -52,7 +54,8 @@ testing {
             targets.configureEach {
                 testTask {
                     shouldRunAfter(tasks.test)
-                    jvmArgumentProviders.add(JarsProperty("db-mcp.test.jar", files(tasks.shadowJar)))
+                    useJUnitPlatform { excludeTags("claude") }
+                    jvmArgumentProviders.add(applicationJar)
                     // 試験はそれぞれ自分のホームとDBを持つので、同時に流せる
                     systemProperty("junit.jupiter.execution.parallel.enabled", true)
                     systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
@@ -81,15 +84,16 @@ tasks.register<Test>("networkTest") {
     outputs.upToDateWhen { false }
 }
 
-tasks.register<Exec>("claudeE2e") {
+tasks.register<Test>("claudeE2e") {
     group = LifecycleBasePlugin.VERIFICATION_GROUP
-    description = "本物のClaude Codeとの通しの試験。リリースの前に流す。claude、tmux、python3、Docker が要る"
-    val jar = tasks.shadowJar.flatMap { it.archiveFile }
-    val drivers = files(configurations.named("driverJars"))
-    val database = rootProject.layout.projectDirectory.file("core/src/testFixtures/resources/com/kuraft/dbmcp/core/worker/postgresql.sql")
-    inputs.files(jar, drivers)
-    commandLine("python3", rootProject.file("dev/e2e_claude.py").path)
-    argumentProviders.add {
-        listOf(jar.get().asFile.path, drivers.single { it.name.startsWith("postgresql-") }.path, database.asFile.path)
-    }
+    description = "本物のClaude Codeとの通しの試験。リリースの前に流す。claude、tmux、Docker が要る"
+    val e2eTest = sourceSets.named("e2eTest").get()
+    testClassesDirs = e2eTest.output.classesDirs
+    classpath = e2eTest.runtimeClasspath
+    useJUnitPlatform { includeTags("claude") }
+    jvmArgumentProviders.add(applicationJar)
+    systemProperty("junit.jupiter.execution.timeout.default", "3 m")
+    // 確認フォームが実際にどう見えるかを、流した人に見せる
+    testLogging.showStandardStreams = true
+    outputs.upToDateWhen { false }
 }

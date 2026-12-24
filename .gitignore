@@ -2,5 +2,3 @@ target/
 build/
 .gradle/
 .kotlin/
-dev/jars/
-__pycache__/

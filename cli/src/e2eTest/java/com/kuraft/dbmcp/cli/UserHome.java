@@ -33,11 +33,14 @@ final class UserHome {
     /** 権限のひな型「慎重に書く」と同じ。 */
     static final Map<SqlKind, Permission> CAREFULLY = Map.of(SqlKind.READ, Permission.ALLOW, SqlKind.CHANGE, Permission.ASK,
             SqlKind.RISKY_CHANGE, Permission.ASK, SqlKind.SCHEMA, Permission.ASK);
+    /** どの操作でも、人に確認する。 */
+    static final Map<SqlKind, Permission> ALWAYS_ASK = Map.of(SqlKind.READ, Permission.ASK, SqlKind.CHANGE, Permission.ASK,
+            SqlKind.RISKY_CHANGE, Permission.ASK, SqlKind.SCHEMA, Permission.ASK);
     static final Map<SqlKind, Permission> READ_ONLY = Map.of(SqlKind.READ, Permission.ALLOW, SqlKind.CHANGE, Permission.DENY,
             SqlKind.RISKY_CHANGE, Permission.DENY, SqlKind.SCHEMA, Permission.DENY);
     private static final String JAVA = Path.of(System.getProperty("java.home"), "bin", "java").toString();
 
-    /** Claude Codeの代わり。db-mcp setup が登録に使うコマンドだけを受け付ける。本物とは、リリース前に dev/e2e_claude.py で試す。 */
+    /** Claude Codeの代わり。db-mcp setup が登録に使うコマンドだけを受け付ける。本物とは、ClaudeCodeE2eTest で試す。 */
     private static final String FAKE_CLAUDE = """
         #!/bin/sh
         [ "$1 $2 $3 $4 $5 $6 $8 $#" = "mcp add --scope user db-mcp -- serve 8" ] || exit 1
@@ -45,26 +48,39 @@ final class UserHome {
         """;
 
     final Path root;
+    /** claude コマンドのあるフォルダ。 */
+    private final Path claudeDirectory;
     private TestHome dbmcp;
 
-    /** DB MCP をまだ入れていないホーム。 */
+    /** DB MCP をまだ入れていないホーム。claude コマンドは、代わりのものを使う。 */
     UserHome(Path root) throws Exception {
-        this.root = Files.createDirectories(root);
-        Path claude = Files.createDirectories(root.resolve("bin")).resolve("claude");
+        this(root, root.resolve("bin"));
+        Path claude = Files.createDirectories(claudeDirectory).resolve("claude");
         Files.writeString(claude, FAKE_CLAUDE);
         Files.setPosixFilePermissions(claude, PosixFilePermissions.fromString("rwx------"));
+    }
+
+    /** DB MCP をまだ入れていないホーム。claudeDirectory にある claude コマンドを使う。 */
+    UserHome(Path root, Path claudeDirectory) throws Exception {
+        this.root = Files.createDirectories(root);
+        this.claudeDirectory = claudeDirectory;
     }
 
     /** db-mcp setup を済ませ、ドライバの入手元を手元のリポジトリに変えたホーム。 */
     static UserHome installed(Path root) throws Exception {
         UserHome home = new UserHome(root);
-        try (Tty t = home.setup("--client", "claude-code")) {
-            t.answer("行いますか", "");
-            t.finish(0);
-        }
+        home.registerWithClaudeCode();
         Path repository = LocalRepository.build(root.resolve("repository"));
         Files.writeString(home.dbmcp().home.settings(), "[maven]\nrepository = \"" + repository.toUri() + "\"\n");
         return home;
+    }
+
+    /** db-mcp setup で、Claude Codeに登録する。 */
+    void registerWithClaudeCode() throws Exception {
+        try (Tty t = setup("--client", "claude-code")) {
+            t.answer("行いますか", "");
+            t.finish(0);
+        }
     }
 
     /** まだ入れていないjarから、端末で db-mcp setup を動かす。 */
@@ -104,7 +120,7 @@ final class UserHome {
     }
 
     Map<String, String> environment() {
-        Map<String, String> e = new HashMap<>(Map.of("HOME", root.toString(), "TERM", "xterm", "LANG", "C.UTF-8", "PATH", root.resolve("bin") + ":/usr/bin:/bin"));
+        Map<String, String> e = new HashMap<>(Map.of("HOME", root.toString(), "TERM", "xterm", "LANG", "C.UTF-8", "PATH", claudeDirectory + ":/usr/bin:/bin"));
         // Javaは HOME ではなく、OSの利用者の情報からホームを決める
         e.put("JAVA_TOOL_OPTIONS", System.getenv().getOrDefault("JAVA_TOOL_OPTIONS", "") + " -Duser.home=" + root);
         return e;

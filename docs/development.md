@@ -35,7 +35,7 @@ GitHub Actions runs `test`, `integrationTest` and `e2eTest` on every pull reques
 
 | Command | What it checks | When to run it |
 |---|---|---|
-| `./gradlew claudeE2e` | The built jar with the real Claude Code and a fake AI. Needs `claude`, `tmux`, Python 3 and Docker | Before a release, and after you upgrade Jackson or the MCP SDK |
+| `./gradlew claudeE2e` | The built jar with the real Claude Code and a fake AI. Needs `claude`, `tmux` and Docker | Before a release, and after you upgrade Jackson or the MCP SDK |
 | `./gradlew :cli:networkTest` | Every jar a driver depends on is listed. Downloads from Maven Central | After you raise a driver version in `Catalog.java` |
 
 ## Modules
