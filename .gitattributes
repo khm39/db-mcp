@@ -1,0 +1,5 @@
+# どのOSでcloneしても、起動スクリプトの改行を変えない
+/gradlew text eol=lf
+*.bat text eol=crlf
+
+*.jar binary
