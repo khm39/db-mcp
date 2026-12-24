@@ -1,0 +1,26 @@
+package com.kuraft.dbmcp.cli;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ConnectionsTest {
+    @Test void checksTheSqliteFile(@TempDir Path dir) throws Exception {
+        assertNull(Connections.sqliteProblem(Files.writeString(dir.resolve("a.db"), "SQLite format 3\0 ...").toString()));
+        assertNull(Connections.sqliteProblem("  " + Files.createFile(dir.resolve("empty.db")) + " "));
+        assertTrue(Connections.sqliteProblem(Files.writeString(dir.resolve("b.db"), "SQLite?").toString()).contains("SQLiteのDBではない"));
+        assertTrue(Connections.sqliteProblem(dir.toString()).contains("ファイルがありません"));
+        assertTrue(Connections.sqliteProblem(dir.resolve("none.db").toString()).contains("ファイルがありません"));
+        assertTrue(Connections.sqliteProblem(dir + "/a.db?open_mode=6").contains("?"));
+    }
+
+    @Test void knownDriversKeepTheirReading() {
+        assertEquals("mysql", Catalog.profileOf("com.mysql.cj.jdbc.Driver"));
+        assertEquals("sqlite", Catalog.profileOf("org.sqlite.JDBC"));
+        assertEquals("h2", Catalog.profileOf("org.h2.Driver"));
+        assertEquals("generic", Catalog.profileOf("oracle.jdbc.OracleDriver"));
+    }
+}

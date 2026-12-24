@@ -6,7 +6,7 @@ NEEDS = {'postgresql': ['org.checkerframework:checker-qual:3.55.1']}
 
 
 def build(dest):
-    src = (ROOT / 'cli/src/main/java/dbmcp/cli/Catalog.java').read_text()
+    src = (ROOT / 'cli/src/main/java/com/kuraft/dbmcp/cli/Catalog.java').read_text()
     items = re.findall(r'new Catalog\("[^"]+", "[^"]+", "([^"]+)", "([^"]+)", "([^"]+)"', src)
     items += [tuple(x.split(':')) for v in NEEDS.values() for x in v]
     for g, a, v in items:
