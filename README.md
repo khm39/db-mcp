@@ -121,4 +121,5 @@ dev/testdb.sh stop
 - When you add an item to the connection settings, include it in `ConnectionConfig.canonical` only when it differs from the default. If it is always included, every registered connection has to be approved again.
 - Keep Jackson on 3.1. With 3.2.1, the confirmation form in SDK 2.2.1 stopped working without any error. If you upgrade it, run `e2e_claude.py` and check that the form appears.
 - `StdioTransport` exists because SDK 2.2.1 discards the notification sent when Esc is pressed. When you move to SDK 3.0, first check whether it can be removed.
+- The history of changes is in `dist/dbmcp.bundle`. Run `git clone dbmcp.bundle dbmcp` to get a copy and continue from there. After making changes, commit them and copy them to the shared folder with `dev/sync.sh`.
 - Before a release, run the unit tests and all three end-to-end tests (`e2e_cli.py`, `e2e_mcp.py`, `e2e_claude.py`, in this order and with the same work directory). `e2e_claude.py` needs `claude` and `tmux`.
