@@ -1,15 +1,39 @@
-# Contributing
+# Contributing to DB MCP
 
-See [Development](README.md#development) for how to build and test.
+Thank you for your interest in DB MCP. Bug reports, ideas, documentation fixes and code are all welcome.
 
-## Rules for making changes
+## Report a bug
 
-- Only `mcp` uses classes from the official SDK, and only `worker` uses JDBC. Keep the differences between database products in `Profile` in `worker` and `Dialect` in `core`.
-- When SQL classification (`sql` in `core`) is unsure, it must refuse. If you relax it, also add examples that must be refused to `SqlClassifierTest`.
-- When you add an item to the connection settings, include it in `ConnectionConfig.canonical` only when it differs from the default. If it is always included, every registered connection has to be approved again.
-- Keep Jackson on 3.1. With 3.2.1, the confirmation form in SDK 2.2.1 stopped working without any error. If you upgrade it, run `./gradlew claudeE2e` and check that the form appears.
-- `StdioTransport` exists because SDK 2.2.1 discards the notification sent when Esc is pressed. When you move to SDK 3.0, first check whether it can be removed.
-- `main` in this repository is the authoritative copy of the code and its history. Make changes on a branch and merge them into `main` with a pull request.
-- Write documentation in English, including the README and pull request descriptions.
-- Put build settings that modules share in the convention plugins in `build-logic`, and every version in `gradle/libs.versions.toml`.
-- Before a release, run `./gradlew check` and `./gradlew claudeE2e`.
+Do not report a security problem in an issue. Follow the [security policy](SECURITY.md) instead.
+
+For other bugs, check the [existing issues](https://github.com/khm39/db-mcp/issues), then [open a new one](https://github.com/khm39/db-mcp/issues/new) with:
+
+- What you did, what you expected, and what happened instead
+- The DB MCP version (`db-mcp version`), your operating system and Java version, and the app you use DB MCP from
+- The database and its version, and the JDBC driver version
+- The SQL and the error message, if there are any
+
+Issues are public. Remove passwords, host names and real data before you post.
+
+## Suggest a feature
+
+[Open an issue](https://github.com/khm39/db-mcp/issues/new) and describe what you want to do and why the current behavior is not enough. For anything larger than a small fix, please agree on the approach in an issue before you write code.
+
+## License
+
+DB MCP does not have a license yet. Until it has one, please open an issue before you send code, so that we can first agree on how it may be used.
+
+## Send a pull request
+
+1. Fork the repository and create a branch from `main`.
+2. Set up the build by following the [development guide](docs/development.md). It also explains the modules and the rules the code follows.
+3. Make your change. Keep each pull request to one purpose.
+4. Add or update tests for any change in behavior, and update the documentation if users will notice the change.
+5. Run `./gradlew check`. It needs Docker. If you cannot use Docker, run `./gradlew test` and say so in the pull request.
+6. Open a pull request against `main`. Explain what changes and why, and link the issue if there is one.
+
+GitHub Actions runs the tests on every pull request. On your first one, it may wait for a maintainer to approve the run. A maintainer reviews the change and merges it once the tests pass.
+
+## Language
+
+Write documentation and pull request descriptions in English. DB MCP's messages and the comments in the code are in Japanese. If you do not write Japanese, write them in English and mention it in the pull request.

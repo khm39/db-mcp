@@ -77,7 +77,8 @@ To remove DB MCP from Claude Code, run `~/.db-mcp/bin/db-mcp setup --remove`.
 - [Connections and settings](docs/connections.md): adding drivers, changing permissions, notes for each database
 - [Writing](docs/writing.md): turning on writes, and what happens when Claude changes data
 - [Security](docs/security.md): what DB MCP can and cannot protect
-- [Contributing](CONTRIBUTING.md): rules for making changes
+- [Contributing](CONTRIBUTING.md): reporting bugs, suggesting features and sending pull requests
+- [Development guide](docs/development.md): building, testing and changing the code
 
 ## What has and has not been tested
 
@@ -87,27 +88,3 @@ To remove DB MCP from Claude Code, run `~/.db-mcp/bin/db-mcp setup --remove`.
 | Not tested | macOS and Windows. Running with the Bash sandbox enabled. Connecting to MariaDB, SQL Server or Oracle. Writing to a production database. Calls from subagents |
 
 The tests with Claude Code used a fake AI that gives scripted responses.
-
-## Development
-
-```
-./gradlew assemble          # Build. Creates cli/build/libs/db-mcp.jar
-./gradlew test              # Unit tests
-./gradlew integrationTest   # Connections and SQL on real databases (needs Docker)
-./gradlew e2eTest           # The built jar: terminal commands and all tools (needs Docker)
-./gradlew check             # All of the above
-```
-
-- The tests start PostgreSQL and MySQL in containers with [Testcontainers](https://testcontainers.com/), and create SQLite and H2 files themselves. Each test uses its own database and settings folder.
-- GitHub Actions runs all of these tests on every pull request.
-- Two checks are not part of `check`. Run them by hand:
-  - `./gradlew claudeE2e` runs the real Claude Code against the built jar. It needs `claude`, `tmux`, Python 3 and Docker. Run it before a release.
-  - `./gradlew :cli:networkTest` checks that every jar a driver depends on is listed. It downloads from Maven Central. Run it after you raise a version in `Catalog.java`, and set the same version in `gradle/libs.versions.toml`.
-
-| Module | Role |
-|---|---|
-| `wire` | The format of messages between processes |
-| `worker` | A separate process for each connection that loads and runs the JDBC jar |
-| `core` | Settings, permissions, SQL classification, passwords, logs |
-| `mcp` | The MCP server and its tools |
-| `cli` | Terminal commands |
