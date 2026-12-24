@@ -50,7 +50,7 @@ final class Drivers {
         String[] at = known != null ? new String[] {known.group(), known.artifact(), known.version()} : name.split(":");
         if (at.length != 3 || Stream.of(at).anyMatch(x -> !x.matches("[A-Za-z0-9_.-]+")))
             throw new Stop("名前が違います: " + name + "\n使える名前: " + String.join("、", Catalog.ALL.stream().map(Catalog::name).toList())
-                    + "\nほかの版は org.postgresql:postgresql:42.7.15 の形で指定してください");
+                    + "\nほかの製品や版は org.postgresql:postgresql:42.7.15 の形で指定するか、手元のjarを dbmcp driver add <jar> で登録してください");
         Catalog c = Catalog.byArtifact(at[0], at[1]);
         boolean pinned = c != null && c.version().equals(at[2]);
         String repository = store.settings().mavenRepository();
@@ -69,7 +69,7 @@ final class Drivers {
             }
             t.print("ライセンス: " + (c != null ? c.license() + "  " + c.licenseUrl()
                     : found.license() == null ? "記載なし。配布元で確かめてください" : found.license() + "  " + (found.licenseUrl() == null ? "" : found.licenseUrl())));
-            t.print("版の確認: " + (pinned ? "中身がdbmcpに組み込んだSHA-256と同じかを確かめます" + (c.tested() ? "" : "。この製品につないだ試験は、まだしていません") : "未確認の版です。壊れていないことは確かめますが、本物かどうかまでは確かめられません"));
+            t.print("版の確認: " + (pinned ? "中身がdbmcpに組み込んだSHA-256と同じかを確かめます" : "未確認の版です。壊れていないことは確かめますが、本物かどうかまでは確かめられません"));
             if (!t.confirm("ライセンスを確かめました。ダウンロードして登録しますか", false)) throw new Stop("やめました。何も登録していません");
 
             List<Path> files = new ArrayList<>();
@@ -122,6 +122,8 @@ final class Drivers {
         SecureFiles.write(home.driverConfig(name), d.toToml());
         t.print("登録しました: " + name + "（" + verified(verifiedBy) + "）");
         for (Jar j : jars) t.print("  " + j.file() + "  SHA-256 " + j.sha256());
+        if (Catalog.ALL.stream().noneMatch(c -> c.driverClass().equals(d.driverClass())))
+            t.print("  PostgreSQL、SQLite、H2のほかは、動くことを保証していません。");
         if (d.profile().equals("generic")) t.print("  この製品には専用の対応がないので、共通の方法で読みます。");
         return name;
     }

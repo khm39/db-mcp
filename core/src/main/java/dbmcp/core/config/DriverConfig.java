@@ -12,7 +12,7 @@ import java.util.Set;
 public record DriverConfig(String name, String driverClass, String profile, String source, String verifiedBy, List<Jar> jars) {
     public record Jar(String file, String sha256) {}
 
-    public static final Set<String> PROFILES = Set.of("postgresql", "mysql", "generic");
+    public static final Set<String> PROFILES = Set.of("postgresql", "sqlite", "h2", "mysql", "generic");
 
     static DriverConfig read(Path file, String name, List<String> problems) {
         Toml t = Toml.read(file, problems);
@@ -20,7 +20,7 @@ public record DriverConfig(String name, String driverClass, String profile, Stri
         t.allow("name", "class", "profile", "source", "verified_by", "jars");
         if (!t.required("name").equals(name)) problems.add("name がファイル名と違います");
         String profile = t.text("profile", "generic");
-        if (!PROFILES.contains(profile)) problems.add("profile に使える値は postgresql、mysql、generic です");
+        if (!PROFILES.contains(profile)) problems.add("profile に使える値は postgresql、sqlite、h2、mysql、generic です");
         String verified = t.text("verified_by", "none");
         if (!Set.of("builtin", "repository", "none").contains(verified)) problems.add("verified_by に使える値は builtin、repository、none です");
         List<Jar> jars = new ArrayList<>();

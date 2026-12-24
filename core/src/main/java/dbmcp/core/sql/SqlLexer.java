@@ -46,6 +46,8 @@ final class SqlLexer {
             lineComment();
         } else if (c == '#' && r.hashComment()) {
             lineComment();
+        } else if (c == '/' && at(1) == '/' && r.slashComment()) {
+            lineComment();
         } else if (c == '/' && at(1) == '*') {
             blockComment();
         } else if (c == '\'') {

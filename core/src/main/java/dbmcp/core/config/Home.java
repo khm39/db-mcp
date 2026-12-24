@@ -24,6 +24,8 @@ public record Home(Path root) {
     public Path secrets() { return root.resolve("secrets"); }
     public Path vault() { return secrets().resolve("vault.json"); }
     public Path state() { return root.resolve("state"); }
+    /** ドライバ用プロセスの一時ファイル。DBの中身が書かれることがあるので、ほかの人に見えない所に置く。 */
+    public Path work() { return state().resolve("work"); }
     public Path pending() { return root.resolve("pending"); }
     public Path logs() { return root.resolve("logs"); }
 

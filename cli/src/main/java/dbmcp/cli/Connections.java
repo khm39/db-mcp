@@ -48,22 +48,24 @@ final class Connections {
         Environment environment = Environment.values()[t.choose("環境", Arrays.stream(Environment.values()).map(e -> e.label).toList(), -1)];
         DriverConfig driver = chooseDriver();
         Catalog known = Catalog.ALL.stream().filter(c -> c.driverClass().equals(driver.driverClass())).findFirst().orElse(null);
-        String url = t.ask("接続URL（例: " + (known == null ? "jdbc:…" : known.urlExample()) + "）", null, x -> {
-            if (!x.startsWith("jdbc:")) return "jdbc: で始めてください";
-            List<String> p = ConnectionConfig.urlProblems(x);
-            return p.isEmpty() ? null : p.getFirst().replaceFirst("。.*", "") + "。この後で別に尋ねるので、URLからは外してください";
-        });
-        boolean generic = driver.profile().equals("generic");
-        if (environment != Environment.DEVELOPMENT || !generic)
-            t.print("読み取り用のアカウントを登録します。SELECTだけを許したアカウントなら、確認なしで読めます。");
         char[][] passwords = new char[2][];
-        Account read = account("読み取り用", passwords, 0);
-        Account write = null;
-        if (generic && environment != Environment.PRODUCTION
-                && t.confirm("書き込めないことを試すために、表を作れるアカウントも登録しますか（doctor --write-test で使います）", false))
-            write = account("書き込み用", passwords, 1);
+        String url;
+        Account read;
+        if (driver.profile().equals("sqlite")) {
+            url = "jdbc:sqlite:" + sqliteFile(t.ask("DBのファイルの場所", null, Connections::sqliteProblem));
+            read = new Account("", SecretKind.NONE, List.of(), false);
+        } else {
+            url = t.ask("接続URL（例: " + (known == null ? "jdbc:…" : known.urlExample()) + "）", null, x -> {
+                if (!x.startsWith("jdbc:")) return "jdbc: で始めてください";
+                if (x.matches("(?i)jdbc:h2:.*\\.mv\\.db(;.*)?")) return "H2のURLでは、最後の .mv.db を外してください";
+                List<String> p = ConnectionConfig.urlProblems(x);
+                return p.isEmpty() ? null : p.getFirst().replaceFirst("。.*", "") + "。この後で別に尋ねるので、URLからは外してください";
+            });
+            t.print("読み取り用のアカウントを登録します。SELECTだけを許したアカウントなら、確認なしで読めます。");
+            read = account("読み取り用", passwords, 0);
+        }
 
-        ConnectionConfig c = new ConnectionConfig(name, environment, driver.name(), url, read, write, permissions(environment), Limits.DEFAULT, Map.of(), Map.of());
+        ConnectionConfig c = new ConnectionConfig(name, environment, driver.name(), url, read, null, permissions(environment), Limits.DEFAULT, Map.of(), Map.of());
         SecureFiles.write(home.connectionConfig(name), c.toToml());
         try {
             Entry e = store.connection(name);
@@ -72,13 +74,41 @@ final class Connections {
             t.print("登録しました: " + home.display(home.connectionConfig(name)));
             Doctor doctor = new Doctor(store, workerJar, t::print);
             Doctor.Account result = doctor.check(name);
-            if (result == Doctor.Account.UNVERIFIED && write != null && doctor.writeTest(name, t)) result = Doctor.Account.READ_ONLY;
-            if (result == Doctor.Account.UNVERIFIED) offerUnverified(name);
+            if (result == Doctor.Account.UNKNOWN && environment != Environment.PRODUCTION
+                    && t.confirm("使い捨ての表で書き込めないことを試すために、表を作れるアカウントも登録しますか", false)) {
+                Account write = account("書き込み用", passwords, 1);
+                SecureFiles.write(home.connectionConfig(name), new ConnectionConfig(name, environment, driver.name(), url, read, write, c.permissions(), c.limits(), c.ownLimits(), c.properties()).toToml());
+                save(store.connection(name), passwords);
+                result = doctor.writeTest(name, t) ? Doctor.Account.READ_ONLY : Doctor.Account.UNVERIFIED;
+            }
+            if (result == Doctor.Account.UNVERIFIED || result == Doctor.Account.UNKNOWN) offerUnverified(name);
             t.print("");
             t.print(result == Doctor.Account.FAILED ? "登録は残してあります。直した後に dbmcp doctor " + name + " で確かめてください"
                     : "使えるようになりました。Claude Codeの再起動は要りません");
         } finally {
             for (char[] p : passwords) if (p != null) Arrays.fill(p, '\0');
+        }
+    }
+
+    private static Path sqliteFile(String text) {
+        String x = text.strip();
+        if (x.startsWith("~/")) x = System.getProperty("user.home") + x.substring(1);
+        return Path.of(x).toAbsolutePath().normalize();
+    }
+
+    /** 場所を間違えたまま登録しないように、本当にSQLiteのファイルかを見る。 */
+    static String sqliteProblem(String text) {
+        try {
+            Path p = sqliteFile(text);
+            if (p.toString().contains("?")) return "名前に ? のあるファイルは使えません";
+            if (!Files.isRegularFile(p)) return "ファイルがありません: " + p;
+            if (Files.size(p) == 0) return null; // 表が1つもないDB
+            try (var in = Files.newInputStream(p)) {
+                return new String(in.readNBytes(16), java.nio.charset.StandardCharsets.ISO_8859_1).equals("SQLite format 3\0") ? null
+                        : "SQLiteのDBではないか、暗号化されたファイルです: " + p;
+            }
+        } catch (IOException | java.nio.file.InvalidPathException e) {
+            return "読めません: " + e.getMessage();
         }
     }
 
@@ -93,7 +123,7 @@ final class Connections {
                 names.add(c.name());
                 labels.add(c.label() + "（ダウンロードする）");
             }
-        t.print("手元のjarを使うときは、先に dbmcp driver add <jar> で登録してください。");
+        t.print("ほかのDBを使うときは、先に dbmcp driver add <jar> でjarを登録してください。");
         String name = names.get(t.choose("ドライバ", labels, -1));
         DriverConfig d = store.drivers().get(name);
         if (d == null || !d.installed(home)) {

@@ -1,7 +1,7 @@
 # dbmcp
 
-dbmcp is an MCP server that lets Claude Code read databases. It can connect to any database that has a JDBC jar.
-The current version (0.1.0) is **read-only**. Writing is not available yet.
+dbmcp is an MCP server that lets Claude Code read databases. It supports **PostgreSQL, SQLite and H2**. You can connect other databases by registering their JDBC jar, but they are not guaranteed to work.
+The current version (0.1.1) is **read-only**. Writing is not available yet.
 
 dbmcp's own messages, prompts and forms are in Japanese. This document quotes them as they appear, with an English translation.
 
@@ -34,22 +34,25 @@ Restart Claude Code, then ask for something like "How many rows are in orders on
 
 | To do this | Do this |
 |---|---|
-| Add a JDBC jar | `dbmcp driver install postgresql` (also `mysql`, `mariadb`, `sqlserver`, `oracle` and `h2`). For a jar you already have, `dbmcp driver add FILE` |
+| Add a JDBC jar | `dbmcp driver install postgresql` (also `sqlite` and `h2`). For any other database, register a jar you already have with `dbmcp driver add FILE` |
 | Confirm every read | Set `read` to `"ask"` in `~/.dbmcp/config/connections/NAME.toml` (`"allow"` means no confirmation, `"deny"` means never) |
 | Use settings you edited by hand | `dbmcp connection approve NAME`. The connection cannot be used until you run this |
 | See what was done | `dbmcp log` (`--errors` shows only failures) |
 | Use an internal Maven repository | Add `[maven]` and `repository = "https://…"` to `~/.dbmcp/config/settings.toml` (`file:///…` also works) |
 
 - "このセッション中は許可" (allow for this session) in the confirmation form ends when you run `/clear` or switch conversations. It lasts 8 hours at most.
-- Use a database account that can only read. dbmcp also opens the connection as read-only, but permissions in the database itself are the reliable protection.
+- For PostgreSQL, use an account that can only read. dbmcp also opens the connection as read-only, but permissions in the database itself are the reliable protection.
+- SQLite has no accounts, so dbmcp opens the database file as read-only. When you add a connection, you only give the location of the file.
+- H2 files are also opened as read-only, so reading never changes the file. With an administrator account (such as `sa`), dbmcp asks for confirmation before reading. You can turn this off.
+- You cannot connect to an H2 file while another application has it open. To use it from both, add `;AUTO_SERVER=TRUE` to the connection URL in both the application and dbmcp.
 - Passwords are stored encrypted in a file, and the key is stored on the same PC. This does not protect them from other programs running as the same user.
 
 ## What has and has not been tested
 
 | | |
 |---|---|
-| Tested | Linux, PostgreSQL 16, MySQL 8, H2. With Claude Code 2.1.357: registration, the confirmation form, "このセッション中は許可" (allow for this session), and `/clear` |
-| Not tested | macOS and Windows. Connecting to MariaDB, SQL Server or Oracle (only registering their jars was checked). Calls from subagents |
+| Tested | Linux, PostgreSQL 16, SQLite 3.55, H2 2.6. Outside the supported list, MySQL 8. With Claude Code 2.1.357: registration, the confirmation form, "このセッション中は許可" (allow for this session), and `/clear` |
+| Not tested | macOS and Windows. Connecting to MariaDB, SQL Server or Oracle. Calls from subagents |
 
 The tests with Claude Code used a fake AI that gives scripted responses.
 
@@ -57,7 +60,7 @@ The tests with Claude Code used a fake AI that gives scripted responses.
 
 ```
 mvn install -DskipTests        # Build. Creates cli/target/dbmcp.jar
-dev/testdb.sh start            # Disposable PostgreSQL and MySQL (in /tmp)
+dev/testdb.sh start            # Disposable PostgreSQL and MySQL (in /tmp). The tests create SQLite and H2 themselves
 mvn test                       # Unit tests
 python3 dev/e2e_cli.py WORK_DIR      # Terminal commands
 python3 dev/e2e_mcp.py WORK_DIR      # All tools

@@ -2,7 +2,7 @@
 使い方: python3 dev/local_repo.py <作る場所>   説明ファイル（POM）は、要る項目だけを書いた試験用のもの。"""
 import hashlib, pathlib, re, shutil, sys
 ROOT = pathlib.Path(__file__).parent.parent
-NEEDS = {'postgresql': ['org.checkerframework:checker-qual:3.55.1'], 'mysql-connector-j': ['com.google.protobuf:protobuf-java:4.36.1']}
+NEEDS = {'postgresql': ['org.checkerframework:checker-qual:3.55.1']}
 
 
 def build(dest):

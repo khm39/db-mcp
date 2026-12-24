@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dbmcp.core.DbmcpException;
 import dbmcp.core.ErrorCode;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -183,6 +184,7 @@ class WorkerProcessTest {
 
     @Test void h2WriteTest(@TempDir Path dir) throws Exception {
         String url = "jdbc:h2:" + dir.resolve("t").toUri().getPath() + ";AUTO_SERVER=TRUE";
+        TestDb.H2.run(url, "sa", "pw", "SELECT 1");
         try (WorkerProcess admin = TestDb.H2.start(url, "sa", "pw")) {
             for (String step : List.of("create", "visible", "rollback", "prepare")) {
                 Map<String, Object> r = admin.call(Map.of("type", "writeTest", "step", step, "table", "dbmcp_test_abcd1234"), T, null);
@@ -194,8 +196,97 @@ class WorkerProcessTest {
             admin.call(Map.of("type", "writeTest", "step", "drop", "table", "dbmcp_test_abcd1234"), T, null);
             assertEquals(ErrorCode.DRIVER_FAILED, fails(admin, Map.of("type", "writeTest", "step", "drop", "table", "orders")).code);
             assertEquals("[[1]]", rows(admin.call(query("SELECT 1"), T, null)).toString());
-            assertNull(admin.call(Map.of("type", "check"), T, null).get("accountReadOnly"));
+            assertEquals(false, admin.call(Map.of("type", "check"), T, null).get("accountReadOnly"));
             assertTrue(((List<?>) admin.call(meta("objects", "schemaName", "INFORMATION_SCHEMA", "kind", "VIEW"), T, null).get("objects")).size() > 5);
+        }
+    }
+
+    @Test void h2OwnFileIsOpenedReadOnly(@TempDir Path dir) throws Exception {
+        String url = "jdbc:h2:" + dir.resolve("app").toUri().getPath();
+        TestDb.H2.run(url, "sa", "", "create table t(id int primary key)", "insert into t values(1)", "create user reader password 'r'",
+                "grant select, insert on schema public to reader");
+        byte[] before = Files.readAllBytes(dir.resolve("app.mv.db"));
+        try (WorkerProcess w = TestDb.H2.start(url, "reader", "r")) {
+            Map<String, Object> r = w.call(Map.of("type", "check"), T, null);
+            assertEquals(true, r.get("accountReadOnly"), r.toString());
+            assertEquals("verified", r.get("readOnlyTransaction"));
+            assertEquals("[[1]]", rows(w.call(query("SELECT * FROM t"), T, null)).toString());
+            assertEquals("90097", fails(w, query("INSERT INTO t VALUES (2)")).sqlState);
+        }
+        try (var other = TestDb.H2.connect(url + "2", "sa", ""); WorkerProcess w = TestDb.H2.start(url + "2", "sa", "")) {
+            assertTrue(fails(w, query("SELECT 1")).getMessage().contains("AUTO_SERVER"));
+        }
+        Files.delete(dir.resolve("app2.mv.db"));
+        Path left = Files.createDirectories(TestDb.work().resolve("999999999-left"));
+        try (WorkerProcess w = TestDb.H2.start(url, "sa", "")) {
+            assertFalse(Files.exists(left), "先に終わったdbmcpの残りは消す");
+            assertEquals(false, w.call(Map.of("type", "check"), T, null).get("accountReadOnly"));
+            assertEquals("90097", fails(w, query("INSERT INTO t VALUES (2)")).sqlState);
+        }
+        assertArrayEquals(before, Files.readAllBytes(dir.resolve("app.mv.db")), "読むだけなら、ファイルは変わらない");
+        for (String bad : List.of(url + "x", url + ";ACCESS_MODE_DATA=rw", "jdbc:h2:mem:a"))
+            assertEquals(ErrorCode.CONNECTION_FAILED, failsToStartOrRead(TestDb.H2, bad), bad);
+        try (var s = Files.list(dir)) {
+            assertEquals(List.of("app.mv.db"), s.map(p -> p.getFileName().toString()).toList(), "ほかのファイルを作らない");
+        }
+    }
+
+    private static ErrorCode failsToStartOrRead(TestDb db, String url) throws Exception {
+        try (WorkerProcess w = db.start(url, "sa", "")) {
+            return fails(w, query("SELECT 1")).code;
+        } catch (DbmcpException e) {
+            return e.code;
+        }
+    }
+
+    @Test void sqlite(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("日本 語.db");
+        String url = "jdbc:sqlite:" + file;
+        TestDb.SQLITE.run(url, "", "", "create table t(id integer primary key, name text not null, d date, amount decimal(10,2), b blob, flag boolean)",
+                "insert into t values(1,'007','2026-01-02',1.5,x'00ff',1),(2,'日本','xx','zz',null,0),(9007199254740993,'big',null,10,'文字',null)",
+                "create table \"注文 表\"(id int, t_id int references t(id))", "create index ix on \"注文 表\"(t_id)", "create view v as select id from t",
+                "create virtual table memo using fts5(body)");
+        byte[] before = Files.readAllBytes(file);
+        try (WorkerProcess w = TestDb.SQLITE.start(url, "", "")) {
+            Map<String, Object> r = w.call(Map.of("type", "check"), T, null);
+            assertEquals(true, r.get("accountReadOnly"), r.toString());
+            assertEquals("verified", r.get("readOnlyTransaction"));
+            assertEquals("[[1, 007, 2026-01-02, 1.5, {type=binary, bytes=2}, 1], [2, 日本, xx, zz, null, 0], [9007199254740993, big, null, 10, 文字, null]]",
+                    rows(w.call(query("SELECT * FROM t ORDER BY id"), T, null)).toString());
+            // 式の列は型が決まらない。前の行に引きずられず、文字列の先頭の0も落とさない
+            assertEquals("[[1], [007], [null]]", rows(w.call(query("SELECT 1 UNION ALL SELECT '007' UNION ALL SELECT NULL"), T, null)).toString());
+            assertEquals("[[1]]", rows(w.call(query("SELECT id FROM t WHERE amount + 0 > ? AND name = ?", new java.math.BigDecimal("1.25"), "007"), T, null)).toString());
+            for (String sql : List.of("INSERT INTO t(id,name) VALUES (9,'x')", "CREATE TABLE z(a)", "CREATE TEMP TABLE z(a)", "PRAGMA user_version = 5",
+                    "ATTACH '" + dir.resolve("new.db") + "' AS n", "DROP TABLE t"))
+                fails(w, query(sql));
+            assertEquals("[{databaseName=null, schemaName=main, isDefault=true}]", w.call(meta("schemas"), T, null).get("schemas").toString());
+            for (String schema : new String[] {null, "main"}) {
+                var m = schema == null ? meta("objects") : meta("objects", "schemaName", schema);
+                String all = w.call(m, T, null).get("objects").toString();
+                assertTrue(all.contains("name=t}") && all.contains("name=注文 表}") && all.contains("kind=VIEW") && all.contains("name=memo}") && !all.contains("sqlite_"), all);
+            }
+            String described = w.call(meta("describe", "schemaName", "main", "objectName", "注文 表"), T, null).toString();
+            assertTrue(described.contains("table=t, tableColumns=[id]") && described.contains("name=ix"), described);
+            assertTrue(w.call(meta("describe", "objectName", "t"), T, null).toString().contains("table=注文 表"));
+            assertFalse(w.call(meta("search", "namePattern", "name"), T, null).toString().contains("sqlite_"));
+            assertTrue(fails(w, meta("objects", "kind", "FUNCTION")).getMessage().contains("持ちません"));
+            assertTrue(fails(w, Map.of("type", "prepare", "sql", "SELECT nope FROM t")).getMessage().contains("no such column"));
+        }
+        assertArrayEquals(before, Files.readAllBytes(file));
+        for (String bad : List.of("jdbc:sqlite:" + dir.resolve("none.db"), url + "?open_mode=6", "jdbc:sqlite::memory:", "jdbc:sqlite:", "jdbc:sqlite:rel.db", "jdbc:sqlite:file:" + file))
+            assertEquals(ErrorCode.CONNECTION_FAILED, failsToStartOrRead(TestDb.SQLITE, bad), bad);
+        try (var s = Files.list(dir)) {
+            assertEquals(1, s.count(), "ほかのファイルを作らない");
+        }
+    }
+
+    /** 接続先の [properties] で、読み取り専用を外せない。 */
+    @Test void propertiesCannotTurnReadOnlyOff(@TempDir Path dir) throws Exception {
+        String url = "jdbc:sqlite:" + dir.resolve("a.db");
+        TestDb.SQLITE.run(url, "", "", "create table t(id int)");
+        Map<String, Object> configure = Map.of("type", "configure", "use", "read", "url", url, "user", "", "password", "", "properties", Map.of("open_mode", "6", "Open_Mode", "6"));
+        try (WorkerProcess w = new WorkerProcess(TestDb.workerJar(), TestDb.SQLITE.hello(), configure, T, TestDb.work())) {
+            fails(w, query("INSERT INTO t VALUES (1)"));
         }
     }
 
@@ -204,7 +295,7 @@ class WorkerProcessTest {
         Map<String, Object> hello = new HashMap<>(TestDb.PG.hello());
         hello.put("jars", List.of(Map.of("path", TestDb.PG.jarPath().toString(), "sha256", "00")));
         assertEquals(ErrorCode.DRIVER_FAILED, assertThrows(DbmcpException.class,
-                () -> new WorkerProcess(TestDb.workerJar(), hello, Map.of(), T)).code);
+                () -> new WorkerProcess(TestDb.workerJar(), hello, Map.of(), T, TestDb.work())).code);
         try (WorkerProcess w = TestDb.PG.start(TestDb.PG.url, "ro", "wrong-password")) {
             DbmcpException e = fails(w, query("SELECT 1"));
             assertEquals(ErrorCode.CONNECTION_FAILED, e.code);

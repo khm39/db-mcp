@@ -2,7 +2,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>dbmcp</groupId>
   <artifactId>dbmcp-parent</artifactId>
-  <version>0.1.0</version>
+  <version>0.1.1</version>
   <packaging>pom</packaging>
   <modules>
     <module>wire</module>
@@ -35,7 +35,9 @@
     <pluginManagement>
       <plugins>
         <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version><configuration><parameters>true</parameters></configuration></plugin>
-        <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin>
+        <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version>
+          <!-- 日本語の名前のファイルを使う試験があるため -->
+          <configuration><environmentVariables><LC_ALL>C.UTF-8</LC_ALL></environmentVariables></configuration></plugin>
         <plugin><artifactId>maven-shade-plugin</artifactId><version>3.6.1</version></plugin>
       </plugins>
     </pluginManagement>

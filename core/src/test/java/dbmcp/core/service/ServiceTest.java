@@ -206,9 +206,10 @@ class ServiceTest {
         t.connection("rw2", "postgresql", TestDb.PG.url, "rw", "rw-secret-pw", "allow_unverified = true\n");
         query("rw2", null, "SELECT 1");
         assertEquals(1, asked.size());
-        // 汎用は、--write-test に通っていなければ尋ねる
-        String url = "jdbc:h2:" + dir.resolve("h2db");
-        Entry h2 = t.connection("h2", "h2", url, "sa", "x", "");
+        // 権限の一覧では分からない相手は、--write-test に通っていなければ尋ねる
+        String url = "jdbc:h2:" + dir.resolve("h2db") + ";AUTO_SERVER=TRUE";
+        TestDb.H2.run(url, "sa", "x", "create user reader password 'r'");
+        Entry h2 = t.connection("h2", "h2", url, "reader", "r", "");
         query("h2", null, "SELECT 1");
         assertEquals(2, asked.size());
         new Approvals(t.home).saveWriteTest(t.key, h2, new Approvals.WriteTest(true, true, true));

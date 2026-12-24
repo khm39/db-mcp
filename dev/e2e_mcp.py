@@ -80,15 +80,15 @@ for t in tools:
 print('ツールの一覧', len(json.dumps(tools, ensure_ascii=False)), '文字')
 
 c = ok('list_database_connections', {})['connections']
-assert {'dev-h2', 'dev-my', 'dev-pg'} <= {x['connectionId'] for x in c} and all(x['usable'] for x in c), c
+assert {'dev-h2', 'dev-h2server', 'dev-my', 'dev-pg', 'dev-sqlite'} <= {x['connectionId'] for x in c} and all(x['usable'] for x in c), c
 assert 'jdbc:' not in json.dumps(c) and '"ro"' not in json.dumps(c)
-for name, schema in (('dev-pg', 'public'), ('dev-my', 'shop'), ('dev-h2', 'PUBLIC')):
+for name, schema in (('dev-pg', 'public'), ('dev-sqlite', 'main'), ('dev-h2', 'PUBLIC'), ('dev-h2server', 'PUBLIC'), ('dev-my', 'shop')):
     v = ok('test_database_connection', {'connectionId': name})
     assert v['connected'] and v['readAccount'] == 'verified', v
     assert ok('list_database_schemas', {'connectionId': name})['schemas']
     assert 'VIEW' in ok('list_schema_object_kinds', {'connectionId': name})['kinds']
     objects = ok('list_schema_objects', {'connectionId': name, 'schemaName': schema})['objects']
-    table = 'T' if name == 'dev-h2' else 'orders'
+    table = 'T' if name.startswith('dev-h2') else 'orders'
     assert any(o['name'] == table for o in objects), objects
     d = ok('get_database_object_description', {'connectionId': name, 'objectName': table.lower(), 'schemaName': schema})
     assert d['primaryKey'] and 'unavailable' not in d, d
@@ -97,8 +97,12 @@ for name, schema in (('dev-pg', 'public'), ('dev-my', 'shop'), ('dev-h2', 'PUBLI
     assert ok('execute_sql_query', {'connectionId': name, 'queryText': 'SELECT count(*) FROM ' + table + ' WHERE id > ?', 'queryParameters': [0]})['rows'][0][0] >= 1
     bad('execute_sql_query', {'connectionId': name, 'queryText': 'DELETE FROM ' + table + ' WHERE id = 1'}, 'NOT_A_READ')
     bad('execute_sql_query', {'connectionId': name, 'queryText': 'SELECT 1; DELETE FROM ' + table}, 'MULTIPLE_STATEMENTS')
-r = ok('execute_sql_query', {'connectionId': 'dev-my', 'queryText': 'SELECT id FROM orders ORDER BY id', 'maxRowCount': 10})
+r = ok('execute_sql_query', {'connectionId': 'dev-sqlite', 'queryText': 'SELECT id FROM orders ORDER BY id', 'maxRowCount': 10})
 assert r['truncatedBy'] == 'maxRowCount' and ok('fetch_query_result', {'resultSetId': r['resultSetId'], 'offset': r['nextOffset']})['rows'][0] == [11]
+print(bad('execute_sql_query', {'connectionId': 'dev-sqlite', 'queryText': 'PRAGMA table_info(orders)'}, 'UNCLASSIFIED'))
+assert ok('execute_sql_query', {'connectionId': 'dev-sqlite', 'queryText': "SELECT * FROM pragma_table_info('orders')"})['rows']
+print(bad('execute_sql_query', {'connectionId': 'dev-sqlite', 'queryText': 'SELECT nope FROM orders'}, 'SQL_ERROR'))
+bad('execute_sql_query', {'connectionId': 'dev-h2sa', 'queryText': "SELECT FILE_WRITE('a', '/tmp/x')"}, 'UNCLASSIFIED')
 print(bad('execute_sql_query', {'connectionId': 'dev-pg', 'queryText': 'SELECT nope FROM orders'}, 'SQL_ERROR'))
 print(bad('execute_sql_query', {'connectionId': 'dev-pg', 'sql': 'SELECT 1'}, 'INVALID_ARGUMENT'))
 bad('fetch_query_result', {'resultSetId': 'r-999', 'offset': 0}, 'RESULT_EXPIRED')
@@ -109,6 +113,9 @@ q = [x for x in ok('list_recent_sql_queries', {'connectionId': 'dev-pg'})['queri
 assert ok('cancel_sql_query', {'sessionId': q[0]['sessionId']})['stopped']
 assert wait(slow)['content'][0]['text'].startswith('CANCELLED')
 assert not forms
+bad('execute_sql_query', {'connectionId': 'dev-h2sa', 'queryText': 'SELECT 1'}, 'APPROVAL_DECLINED')
+assert len(forms) == 1, '管理者のアカウントでは確かめる'
+forms.clear()
 print('12個のツール: 成功')
 
 bad('sync_session', {'event': 'call', 'claudeSessionId': 'S1', 'toolUseId': 'x'}, 'NOT_PERMITTED', use='toolu_ai')

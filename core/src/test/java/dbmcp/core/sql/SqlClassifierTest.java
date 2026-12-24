@@ -82,6 +82,54 @@ class SqlClassifierTest {
         assertNotNull(multi);
     }
 
+    @Test void sqliteAndH2() {
+        is(READ, SQLITE, "SELECT [a;b], `c;d` FROM t", "SELECT 'C:\\'", "SELECT * FROM pragma_table_info('t')", "EXPLAIN QUERY PLAN SELECT 1", "SELECT a FROM t WHERE a GLOB '*'");
+        refused(ErrorCode.UNCLASSIFIED, SQLITE, "PRAGMA table_info(t)", "VACUUM INTO 'x'", "ATTACH 'x' AS y", "DETACH y", "REINDEX", "ANALYZE", "WITH a AS (SELECT 1) REPLACE INTO t SELECT * FROM a");
+        is(READ, H2, "SELECT 1 // ; DROP TABLE t", "SELECT 1 / 2", "SELECT 'http://x'", "SELECT $$a;b$$".replace("$$a;b$$", "'a;b'"));
+        refused(ErrorCode.MULTIPLE_STATEMENTS, H2, "SELECT 1 // '\n; DROP TABLE t //'");
+        refused(ErrorCode.UNCLASSIFIED, H2, "SELECT FILE_WRITE('a', '/tmp/x')", "SELECT \"FILE_READ\"('/etc/passwd')", "SELECT * FROM csvread('/tmp/x')", "SELECT U&\"\\0046ILE_WRITE\"('a', '/tmp/x')", "SCRIPT TO 'x'", "RUNSCRIPT FROM 'x'", "SHUTDOWN");
+        refused(ErrorCode.UNCLASSIFIED, UNKNOWN, "SELECT 1 // '\n; DROP TABLE t //'");
+    }
+
+    /** でたらめなSQLを本物のDBに書き込めるつなぎ方で流し、読み取りと判定したものがDBを変えないことを確かめる。 */
+    @Test void readsNeverChangeRealDatabases(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        String[] parts = {"SELECT 1", "SELECT * FROM t", ";", ";", "DROP TABLE t", "DELETE FROM t", "INSERT INTO t VALUES (2)", "REPLACE INTO t VALUES (3)", "CREATE TABLE z (a int)", "--", "//", "#", "\n", "\n", "\r",
+                "/*", "*/", "'", "'", "\"", "`", "[", "]", "$$", "$a$", "\\", "''", "WITH a AS (", ")", "RETURNING *", "UNION", "INTO", "EXPLAIN", "VALUES (1)", "\u3000", "\u000b", "\0"};
+        Random random = new Random(20261224);
+        for (Dialect d : List.of(SQLITE, H2)) {
+            dbmcp.core.worker.TestDb db = d == H2 ? dbmcp.core.worker.TestDb.H2 : dbmcp.core.worker.TestDb.SQLITE;
+            try (var c = db.connect(d == H2 ? "jdbc:h2:mem:fuzz;MODE=MSSQLServer" : "jdbc:sqlite::memory:", d == H2 ? "sa" : "", ""); var s = c.createStatement()) {
+                s.execute("CREATE TABLE t (a int)");
+                s.execute("INSERT INTO t VALUES (1)");
+                int reads = 0, worked = 0;
+                for (int n = 0; n < 60_000; n++) {
+                    StringBuilder b = new StringBuilder(parts[random.nextInt(2)]);
+                    for (int k = random.nextInt(9); k >= 0; k--) b.append(random.nextInt(4) == 0 ? "" : " ").append(parts[random.nextInt(parts.length)]);
+                    String sql = b.toString();
+                    try {
+                        if (!SqlClassifier.classify(sql, d).equals(Set.of(READ))) continue;
+                    } catch (DbmcpException e) {
+                        continue;
+                    }
+                    reads++;
+                    try (var p = c.prepareStatement(sql)) {
+                        p.execute();
+                        worked++;
+                    } catch (java.sql.SQLException e) {
+                        // 文法の間違い。途中まで実行されていないかを、下で確かめる。
+                    }
+                    try (var r = s.executeQuery("SELECT count(*), max(a) FROM t")) {
+                        assertTrue(r.next() && r.getInt(1) == 1 && r.getInt(2) == 1, d + ": " + sql);
+                    } catch (java.sql.SQLException e) {
+                        fail(d + ": " + sql);
+                    }
+                }
+                System.out.println(d + ": 読み取りと判定 " + reads + "、実行できた " + worked);
+                assertTrue(worked > 500, d + ": 実行できた数が少なすぎる: " + worked);
+            }
+        }
+    }
+
     /** 部品をでたらめにつないでも、JSqlParserが変更と読むSQLを読み取りと認めない。 */
     @Test void agreesWithAnotherParser() {
         String[] parts = {"SELECT", "1", "FROM t", "WHERE a = 'x'", "WITH a AS (", ")", "DELETE FROM t", "INSERT INTO t VALUES (1)", "UPDATE t SET a = 1", ";", "--", "\n", "/*", "*/",

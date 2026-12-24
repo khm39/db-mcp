@@ -19,6 +19,9 @@ public final class SqlClassifier {
     /** アカウントやサーバーの設定に触れるもの。 */
     private static final Set<String> SERVER_OBJECTS = Set.of("USER", "ROLE", "GROUP", "LOGIN", "SYSTEM", "INSTANCE", "SERVER", "SUBSCRIPTION", "PUBLICATION", "EXTENSION");
 
+    /** H2の管理者が、SELECTの中からファイルを読み書きしたり、ほかのDBにつないだりできる関数。最後は、文字の番号で名前を書く形。 */
+    private static final java.util.regex.Pattern H2_OUTSIDE = java.util.regex.Pattern.compile("(?i)FILE_WRITE|FILE_READ|CSVWRITE|CSVREAD|LINK_SCHEMA|U&\"");
+
     private SqlClassifier() {}
 
     private record Outcome(Set<SqlKind> kinds, ErrorCode error, String reason) {
@@ -38,6 +41,10 @@ public final class SqlClassifier {
                         + "コメントを消し、文字列の値は queryParameters で渡してください");
             }
         }
+        if (dialect == Dialect.H2 && H2_OUTSIDE.matcher(sql).find())
+            throw new DbmcpException(ErrorCode.UNCLASSIFIED, "DBの外のファイルに触れる関数（FILE_WRITE、CSVREADなど）と、U&\" で始まる名前は扱いません");
+        if (dialect == Dialect.SQLITE && first.error == ErrorCode.UNCLASSIFIED && sql.strip().toUpperCase(java.util.Locale.ROOT).startsWith("PRAGMA"))
+            throw new DbmcpException(ErrorCode.UNCLASSIFIED, "PRAGMA は扱いません。SELECT * FROM pragma_table_info('表の名前') の形なら読めます");
         if (first.error != null) throw new DbmcpException(first.error, first.reason);
         return first.kinds;
     }

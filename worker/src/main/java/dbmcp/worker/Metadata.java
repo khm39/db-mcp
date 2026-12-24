@@ -77,6 +77,7 @@ final class Metadata {
                 }
             }
         }
+        if (list.isEmpty() && profile.onlySchema() != null) list.add(schema(null, profile.onlySchema(), true));
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("schemas", list);
         return m;
@@ -96,8 +97,10 @@ final class Metadata {
         try (ResultSet t = d.getTableTypes()) {
             while (t.next()) r.add(t.getString(1).strip());
         }
-        r.add("FUNCTION");
-        r.add("PROCEDURE");
+        if (profile.hasRoutines()) {
+            r.add("FUNCTION");
+            r.add("PROCEDURE");
+        }
         return r;
     }
 
@@ -115,6 +118,12 @@ final class Metadata {
                             r.getString("TABLE_NAME"), null, r.getString("REMARKS"), name, system);
                 }
             }
+        }
+        if (!profile.hasRoutines()) {
+            if (wanted != null && (wanted.equals("FUNCTION") || wanted.equals("PROCEDURE")))
+                throw new Failure("SQL_ERROR", "この製品は、関数やプロシージャをDBの中に持ちません");
+            sort(list);
+            return list;
         }
         if (wanted == null || wanted.equals("FUNCTION")) {
             try (ResultSet r = d.getFunctions(database, pattern(schema), "%")) {
@@ -155,7 +164,7 @@ final class Metadata {
     private String[] tableTypes(String wanted) throws SQLException, Failure {
         List<String> all = kinds();
         if (wanted == null)
-            return all.stream().filter(t -> t.matches("(BASE |PARTITIONED |FOREIGN )?TABLE|(MATERIALIZED )?VIEW")).toArray(String[]::new);
+            return all.stream().filter(t -> t.matches("(BASE |PARTITIONED |FOREIGN |VIRTUAL )?TABLE|(MATERIALIZED )?VIEW")).toArray(String[]::new);
         // H2などは、表の種類を BASE TABLE と呼ぶ。
         for (String t : wanted.equals("TABLE") ? List.of("TABLE", "BASE TABLE") : List.of(wanted))
             if (all.contains(t)) return new String[] {t};
@@ -216,7 +225,7 @@ final class Metadata {
                 while (r.next()) {
                     String cat = r.getString("TABLE_CAT"), sch = r.getString("TABLE_SCHEM"), table = r.getString("TABLE_NAME");
                     String columnName = r.getString("COLUMN_NAME"), type = r.getString("TYPE_NAME");
-                    if (!name.test(columnName) || database == null && schema == null && profile.isSystemSchema(cat, sch)) continue;
+                    if (!name.test(columnName) || database == null && schema == null && (profile.isSystemSchema(cat, sch) || profile.isSystemTable(table))) continue;
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("databaseName", cat);
                     m.put("schemaName", sch);

@@ -403,7 +403,15 @@ public final class Service implements AutoCloseable {
             Approvals.WriteTest t = approvals.writeTest(key(), e);
             return t != null && t.readRefused() ? "verified" : "unverified";
         }
-        return Boolean.TRUE.equals(verify(e, false).get("accountReadOnly")) ? "verified" : "unverified";
+        return state(e, verify(e, false));
+    }
+
+    /** 権限の一覧では分からない相手だけ、--write-test の結果を使う。 */
+    private String state(Entry e, Map<String, Object> check) throws DbmcpException {
+        Object readOnly = check.get("accountReadOnly");
+        if (readOnly != null) return Boolean.TRUE.equals(readOnly) ? "verified" : "unverified";
+        Approvals.WriteTest t = approvals.writeTest(key(), e);
+        return t != null && t.readRefused() ? "verified" : "unverified";
     }
 
     /** 一覧に出す状態。DBにはつながない。 */
@@ -413,7 +421,7 @@ public final class Service implements AutoCloseable {
             Verified v;
             synchronized (verified) { v = verified.get(e.name()); }
             if (v == null || e.driver() == null || !v.fingerprint.equals(Approvals.fingerprint(e))) return "notChecked";
-            return Boolean.TRUE.equals(v.check.get("accountReadOnly")) ? "verified" : "unverified";
+            return state(e, v.check);
         } catch (DbmcpException x) {
             return "notChecked";
         }

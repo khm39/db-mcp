@@ -17,10 +17,21 @@ abstract class Profile {
         return switch (String.valueOf(name)) {
             case "postgresql" -> new PostgresProfile();
             case "mysql" -> new MysqlProfile();
+            case "sqlite" -> new SqliteProfile();
+            case "h2" -> new H2Profile();
             case "generic" -> new GenericProfile();
             default -> throw new Failure("DRIVER_FAILED", "知らないprofileです: " + name);
         };
     }
+
+    /** 接続URLを受け取る。この製品で使えない形なら失敗する。 */
+    void accept(String url) throws Failure {}
+
+    /** 接続の失敗に足す、直し方の説明。 */
+    String hint(SQLException e) { return ""; }
+
+    /** 読み取り用の接続で必ず使う設定。接続先の [properties] では変えられない。 */
+    Map<String, String> readOnlyProperties() { return Map.of(); }
 
     /** 接続設定の初期値。接続先の [properties] で上書きできる。 */
     Map<String, String> defaults() { return Map.of(); }
@@ -54,6 +65,18 @@ abstract class Profile {
     /** 表の説明を取るときに使うスキーマの分け方。MySQLはデータベース名だけを使う。 */
     boolean usesCatalogOnly() { return false; }
 
+    /** 列の型ではなく、値ごとに型が決まる製品か。 */
+    boolean typedByValue() { return false; }
+
+    /** 関数とプロシージャを、DBの中に持つ製品か。 */
+    boolean hasRoutines() { return true; }
+
+    /** スキーマを返さない製品で、代わりに見せる名前。 */
+    String onlySchema() { return null; }
+
+    boolean isSystemTable(String table) { return false; }
+
+    /** verified は、書き込めないと分かれば true、書き込めるなら false、権限の一覧では分からなければ null。true のときの findings は、その理由。 */
     static Map<String, Object> account(Boolean verified, List<String> findings) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("accountReadOnly", verified);

@@ -1,5 +1,5 @@
 """setup から接続先の追加までを、本物の端末と同じように打って試す。使い方: python3 dev/e2e_cli.py <作業フォルダ>"""
-import json, os, pathlib, subprocess, sys
+import json, os, pathlib, shutil, sqlite3, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from local_repo import build  # noqa: E402
 from ttytool import Tty  # noqa: E402
@@ -60,13 +60,96 @@ assert t.finish() == 0
 assert 'ro-secret-pw' not in t.text
 print(t.text)
 
-step('MySQLの追加')
+step('SQLiteの追加（ダウンロードから）')
+db = work / '日本 語' / 'app.db'
+db.parent.mkdir(exist_ok=True)
+con = sqlite3.connect(db)
+con.executescript("create table orders(id integer primary key, memo text); create view v as select id from orders; "
+                  "with recursive n(i) as (select 1 union all select i+1 from n where i<20) insert into orders select i, 'メモ' || i from n;")
+con.close()
+before = db.read_bytes()
+(work / 'not-a-db.db').write_text('これはDBではない')
+t = Tty([dbmcp, 'connection', 'add'], env)
+t.answer('名前（.*: ', 'dev-sqlite')
+t.answer('番号: ', '1')
+m = t.expect(r'(\d+)\. SQLite（ダウンロードする）')
+t.answer('番号: ', m.group(1))
+t.answer('ダウンロードして登録しますか.*: ', 'y', 120)
+t.answer('DBのファイルの場所.*: ', str(work / 'nothing.db'))
+t.expect('ファイルがありません')
+t.answer('DBのファイルの場所.*: ', str(work / 'not-a-db.db'))
+t.expect('SQLiteのDBではないか')
+t.answer('DBのファイルの場所.*: ', str(db))
+t.answer(r'番号 \[1\]: ', '')  # アカウントは尋ねず、権限のひな型だけ
+t.expect('書き込めないことを確かめました')
+t.expect('使えるようになりました')
+assert t.finish() == 0
+print(t.text[t.text.index('入手元を調べて'):])
+assert not (work / 'nothing.db').exists() and db.read_bytes() == before
+
+step('H2の追加（ファイルを直接開く）')
+h2 = 'jdbc:h2:' + str(work / 'h2db')
+t = Tty([dbmcp, 'driver', 'install', 'h2'], env)
+t.answer('ダウンロードして登録しますか.*: ', 'y', 120)
+assert t.finish() == 0
+h2jar = next((home / '.dbmcp/drivers').glob('*/h2-*.jar'))
+subprocess.run(['java', '-cp', str(h2jar), 'org.h2.tools.Shell', '-url', h2, '-user', 'sa', '-password', 'admin-pw', '-sql',
+                "create user reader password 'reader-pw'; create table t(id int primary key, name varchar(20)); insert into t values (1, 'a'); create view v as select id from t; "
+                "grant select on schema public to reader"],
+               env=env, check=True, capture_output=True)
+shutil.copy(work / 'h2db.mv.db', work / 'h2server.mv.db')
+before = (work / 'h2db.mv.db').read_bytes()
+
+
+def add_h2(name, url, user, password):
+    t = Tty([dbmcp, 'connection', 'add'], env)
+    t.answer('名前（.*: ', name)
+    t.answer('番号: ', '1')
+    m = t.expect(r'(\d+)\. h2（登録済み）')
+    t.answer('番号: ', m.group(1))
+    t.answer('接続URL（.*: ', url)
+    t.answer('ユーザー名（.*: ', user)
+    t.answer(r'番号 \[1\]: ', '')
+    t.answer('画面には出ません）: ', password)
+    t.answer(r'番号 \[1\]: ', '')
+    return t
+
+
+t = add_h2('dev-h2', h2, 'reader', 'reader-pw')
+t.expect('書き込めないことを確かめました')
+t.expect('使えるようになりました')
+assert t.finish() == 0
+print(t.text[t.text.index('登録しました'):])
+
+step('H2の管理者のアカウント')
+t = add_h2('dev-h2sa', h2, 'sa', 'admin-pw')
+t.expect('管理者のアカウントです')
+t.answer('確認なしで読めるようにしますか.*: ', 'n')
+t.expect('使えるようになりました')
+assert t.finish() == 0
+assert (work / 'h2db.mv.db').read_bytes() == before, '読むだけなら、ファイルは変わらない'
+
+step('H2の追加（サーバーを通す）と --write-test')
+t = add_h2('dev-h2server', 'jdbc:h2:' + str(work / 'h2server') + ';AUTO_SERVER=TRUE', 'reader', 'reader-pw')
+t.answer('登録しますか.*: ', 'y')
+t.answer('ユーザー名（.*: ', 'sa')
+t.answer(r'番号 \[1\]: ', '')
+t.answer('画面には出ません）: ', 'admin-pw')
+t.answer('よいですか.*: ', 'y')
+t.expect('使えるようになりました')
+assert t.finish() == 0
+print(t.text[t.text.index('登録しました'):])
+
+step('一覧にないDB（MySQL）を、手元のjarで追加')
+t = Tty([dbmcp, 'driver', 'add', str(pathlib.Path(__file__).parent / 'jars/mysql-connector-j-26.10.0.jar')], env)
+t.answer('ドライバの名前.*: ', 'mysql')
+t.expect('動くことを保証していません')
+assert t.finish() == 0
 t = Tty([dbmcp, 'connection', 'add'], env)
 t.answer('名前（.*: ', 'dev-my')
 t.answer('番号: ', '1')
-m = t.expect(r'(\d+)\. MySQL（ダウンロードする）')
+m = t.expect(r'(\d+)\. mysql（登録済み）')
 t.answer('番号: ', m.group(1))
-t.answer('ダウンロードして登録しますか.*: ', 'y', 120)
 t.answer('接続URL（.*: ', 'jdbc:mysql://127.0.0.1:53306/shop?allowPublicKeyRetrieval=true&useSSL=false')
 t.answer('ユーザー名（.*: ', 'ro')
 t.answer(r'番号 \[1\]: ', '')
@@ -74,35 +157,6 @@ t.answer('画面には出ません）: ', 'ro-secret-pw')
 t.answer(r'番号 \[1\]: ', '')
 t.expect('使えるようになりました')
 assert t.finish() == 0
-print(t.text[t.text.index('入手元を調べて'):])
-
-step('H2の追加と --write-test')
-h2 = 'jdbc:h2:' + str(work / 'h2db') + ';AUTO_SERVER=TRUE'
-t = Tty([dbmcp, 'driver', 'install', 'h2'], env)
-t.answer('ダウンロードして登録しますか.*: ', 'y', 120)
-assert t.finish() == 0
-h2jar = next((home / '.dbmcp/drivers').glob('*/h2-*.jar'))
-subprocess.run(['java', '-cp', str(h2jar), 'org.h2.tools.Shell', '-url', h2, '-user', 'sa', '-password', 'admin-pw', '-sql',
-                "create user reader password 'reader-pw'; create table t(id int primary key, name varchar(20)); insert into t values (1, 'a'); grant select on schema public to reader"],
-               env=env, check=True, capture_output=True)
-t = Tty([dbmcp, 'connection', 'add'], env)
-t.answer('名前（.*: ', 'dev-h2')
-t.answer('番号: ', '1')
-m = t.expect(r'(\d+)\. h2（登録済み）')
-t.answer('番号: ', m.group(1))
-t.answer('接続URL（.*: ', h2)
-t.answer('ユーザー名（.*: ', 'reader')
-t.answer(r'番号 \[1\]: ', '')
-t.answer('画面には出ません）: ', 'reader-pw')
-t.answer('登録しますか.*: ', 'y')
-t.answer('ユーザー名（.*: ', 'sa')
-t.answer(r'番号 \[1\]: ', '')
-t.answer('画面には出ません）: ', 'admin-pw')
-t.answer(r'番号 \[1\]: ', '')
-t.answer('よいですか.*: ', 'y')
-t.expect('使えるようになりました')
-assert t.finish() == 0
-print(t.text[t.text.index('登録しました'):])
 
 step('一覧、doctor、手直しと承認')
 print(subprocess.run([dbmcp, 'connection', 'list'], env=env, capture_output=True, text=True).stdout)

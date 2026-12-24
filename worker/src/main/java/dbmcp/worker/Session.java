@@ -118,6 +118,8 @@ final class Session {
 
     private Map<String, Object> configure(Map<String, Object> m) throws Failure {
         if (driver == null || url != null) throw new Failure("DRIVER_FAILED", "configure の順番が違います");
+        url = (String) m.get("url");
+        profile.accept(url);
         properties.putAll(profile.defaults());
         if (m.get("properties") instanceof Map<?, ?> extra)
             extra.forEach((k, v) -> properties.setProperty(k.toString(), v.toString()));
@@ -126,7 +128,12 @@ final class Session {
             password = p;
             properties.setProperty("password", p);
         }
-        url = (String) m.get("url");
+        // [properties] での上書きより後に置く。
+        if (!"write".equals(m.get("use"))) {
+            Map<String, String> fixed = profile.readOnlyProperties();
+            properties.stringPropertyNames().stream().filter(k -> fixed.keySet().stream().anyMatch(k::equalsIgnoreCase)).forEach(properties::remove);
+            properties.putAll(fixed);
+        }
         try {
             if (!driver.acceptsURL(url)) throw new Failure("CONNECTION_FAILED", "このドライバでは使えない接続URLです");
         } catch (SQLException e) {
@@ -146,7 +153,7 @@ final class Session {
             if (c == null) throw new Failure("CONNECTION_FAILED", "このドライバでは使えない接続URLです");
             return c;
         } catch (SQLException e) {
-            throw new Failure("CONNECTION_FAILED", hideSecrets(message(e)), e.getSQLState(), e.getErrorCode());
+            throw new Failure("CONNECTION_FAILED", hideSecrets(message(e)) + profile.hint(e), e.getSQLState(), e.getErrorCode());
         }
     }
 
@@ -203,11 +210,11 @@ final class Session {
                 running(s);
                 s.setMaxRows(maxRows + 1);
                 profile.stream(s);
-                Values.bind(s, parameters);
+                Values.bind(s, parameters, profile.typedByValue());
                 Map<String, Object> r;
                 if (s.execute()) {
                     try (ResultSet rs = s.getResultSet()) {
-                        r = Values.read(rs, maxRows, maxBytes, maxValueChars);
+                        r = Values.read(rs, maxRows, maxBytes, maxValueChars, profile.typedByValue());
                     }
                 } else {
                     throw new Failure("SQL_ERROR", "結果の行を返さないSQLでした。変更は取り消しました");

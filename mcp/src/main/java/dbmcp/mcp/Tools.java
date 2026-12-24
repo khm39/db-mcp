@@ -24,7 +24,7 @@ final class Tools {
     }
 
     private static final Map<String, Object> CONNECTION = text("接続先の名前。list_database_connections が返す connectionId をそのまま渡す。例: dev-orders");
-    private static final Map<String, Object> DATABASE = text("データベース名。省くと、つないでいるデータベース。MySQLではスキーマと同じ意味。例: shop");
+    private static final Map<String, Object> DATABASE = text("データベース名。省くと、つないでいるデータベース。DBのファイルを直接開くSQLiteやH2では要らない。例: shop");
     private static final Map<String, Object> SCHEMA = text("スキーマ名。省くと全スキーマが対象。例: public");
     private static final Map<String, Object> OFFSET = integer("続きを読む位置。前の結果の nextOffset をそのまま渡す。初めは省く", 0, null);
     private static final Map<String, Object> ROWS = integer("返す行数の上限。省くと接続先の設定（初期値は100）。例: 20", 1, 1000);

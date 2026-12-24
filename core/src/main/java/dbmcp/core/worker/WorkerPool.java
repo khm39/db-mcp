@@ -80,11 +80,12 @@ public final class WorkerPool implements AutoCloseable {
         hello.put("jars", jars);
         Map<String, Object> configure = new LinkedHashMap<>();
         configure.put("type", "configure");
+        configure.put("use", use.key());
         configure.put("url", c.url());
         configure.put("user", c.account(use).user());
         configure.put("password", secrets.password(c, use));
         configure.put("properties", c.properties());
-        return new WorkerProcess(workerJar, hello, configure, queueLimit);
+        return new WorkerProcess(workerJar, hello, configure, queueLimit, home.work());
     }
 
     private void closeIdle() {

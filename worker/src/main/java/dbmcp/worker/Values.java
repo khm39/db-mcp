@@ -27,7 +27,7 @@ final class Values {
 
     private Values() {}
 
-    static Map<String, Object> read(ResultSet rs, int maxRows, int maxBytes, int maxValueChars) throws SQLException {
+    static Map<String, Object> read(ResultSet rs, int maxRows, int maxBytes, int maxValueChars, boolean typedByValue) throws SQLException {
         ResultSetMetaData meta = rs.getMetaData();
         int count = meta.getColumnCount();
         List<Map<String, Object>> columns = new ArrayList<>();
@@ -50,7 +50,7 @@ final class Values {
             List<Object> row = new ArrayList<>(count);
             long rowBytes = 2;
             for (int i = 1; i <= count; i++) {
-                Object value = value(rs, i, types[i - 1], maxValueChars);
+                Object value = typedByValue ? value(rs.getObject(i), maxValueChars) : value(rs, i, types[i - 1], maxValueChars);
                 rowBytes += size(value);
                 row.add(value);
             }
@@ -66,6 +66,19 @@ final class Values {
         r.put("rows", rows);
         r.put("truncatedBy", truncatedBy);
         return r;
+    }
+
+    /** 値そのものの型で決める。列の型は当てにならない製品で使う。 */
+    private static Object value(Object o, int maxChars) {
+        return switch (o) {
+            case null -> null;
+            case Number n -> number(n.toString());
+            case byte[] b -> binary(b.length);
+            default -> {
+                String s = o.toString();
+                yield s.length() <= maxChars ? s : cutNote(s, maxChars, s.length());
+            }
+        };
     }
 
     private static Object value(ResultSet rs, int i, int type, int maxChars) throws SQLException {
@@ -153,9 +166,11 @@ final class Values {
         return 48;
     }
 
-    static void bind(PreparedStatement s, List<?> parameters) throws SQLException, Failure {
+    static void bind(PreparedStatement s, List<?> parameters, boolean typedByValue) throws SQLException, Failure {
         for (int i = 0; i < parameters.size(); i++) {
             Object p = parameters.get(i);
+            // 小数を文字列として渡すドライバがあり、数と比べられなくなる。
+            if (typedByValue && p instanceof BigDecimal n) p = n.doubleValue();
             try {
                 bind(s, i + 1, p);
             } catch (DateTimeException | IllegalArgumentException | ArithmeticException e) {
@@ -171,6 +186,7 @@ final class Values {
             case Boolean b -> s.setBoolean(i, b);
             case Integer n -> s.setInt(i, n);
             case Long n -> s.setLong(i, n);
+            case Double n -> s.setDouble(i, n);
             case BigInteger n -> s.setBigDecimal(i, new BigDecimal(n));
             case BigDecimal n -> s.setBigDecimal(i, n);
             case Map<?, ?> typed -> bindTyped(s, i, String.valueOf(typed.get("type")), typed.get("value"));

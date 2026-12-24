@@ -2,6 +2,7 @@ package dbmcp.core.worker;
 
 import dbmcp.core.DbmcpException;
 import dbmcp.core.ErrorCode;
+import dbmcp.core.config.SecureFiles;
 import dbmcp.wire.Frames;
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -9,8 +10,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
 
 /** ドライバ用プロセス1つ。依頼は1件ずつ送る。 */
 public final class WorkerProcess implements AutoCloseable {
@@ -69,11 +73,15 @@ public final class WorkerProcess implements AutoCloseable {
 
     public interface Listener { void started(Running running); }
 
-    public WorkerProcess(Path workerJar, Map<String, Object> hello, Map<String, Object> configure, Duration queueLimit) throws DbmcpException {
+    /** work は、一時ファイルを置くフォルダ。この中にプロセスごとのフォルダを作り、終わったら消す。 */
+    public WorkerProcess(Path workerJar, Map<String, Object> hello, Map<String, Object> configure, Duration queueLimit, Path work) throws DbmcpException {
         this.queueLimit = queueLimit;
+        Path temporary = temporaryFolder(work);
         Path java = Path.of(System.getProperty("java.home"), "bin", File.separatorChar == '\\' ? "java.exe" : "java");
         ProcessBuilder b = new ProcessBuilder(java.toString(), "-Xmx512m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
-                "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-cp", workerJar.toString(), "dbmcp.worker.WorkerMain");
+                "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
+                // SQLiteのように、C言語の部品を使うドライバがある。
+                "--enable-native-access=ALL-UNNAMED", "-Djava.io.tmpdir=" + temporary, "-cp", workerJar.toString(), "dbmcp.worker.WorkerMain");
         // ほかのプログラム向けのJavaの設定を持ち込まない。
         b.environment().keySet().removeAll(List.of("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH", "DISPLAY"));
         b.directory(new File(System.getProperty("user.home")));
@@ -82,6 +90,7 @@ public final class WorkerProcess implements AutoCloseable {
         } catch (IOException e) {
             throw new DbmcpException(ErrorCode.DRIVER_FAILED, "ドライバ用プロセスを起動できません: " + e.getMessage());
         }
+        process.onExit().thenRun(() -> deleteTree(temporary));
         out = process.getOutputStream();
         Thread.ofVirtual().start(this::readReplies);
         Thread.ofVirtual().start(this::readStderr);
@@ -91,6 +100,30 @@ public final class WorkerProcess implements AutoCloseable {
         } catch (DbmcpException e) {
             close();
             throw e;
+        }
+    }
+
+    private static Path temporaryFolder(Path work) throws DbmcpException {
+        try {
+            SecureFiles.createDirectory(work);
+            // 先に終わったdbmcpの残り。名前の頭に、作ったdbmcpのプロセス番号を入れてある。
+            try (Stream<Path> s = Files.list(work)) {
+                for (Path p : s.toList()) {
+                    String owner = p.getFileName().toString().replaceFirst("-.*", "");
+                    if (owner.matches("\\d{1,18}") && ProcessHandle.of(Long.parseLong(owner)).isEmpty()) deleteTree(p);
+                }
+            }
+            return Files.createTempDirectory(work, ProcessHandle.current().pid() + "-");
+        } catch (IOException e) {
+            throw new DbmcpException(ErrorCode.DRIVER_FAILED, "一時ファイルの置き場所を作れません: " + e.getMessage());
+        }
+    }
+
+    private static void deleteTree(Path dir) {
+        try (Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+        } catch (IOException | java.io.UncheckedIOException e) {
+            // 使用中で消せなければ、次の機会に消す。
         }
     }
 

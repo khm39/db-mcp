@@ -16,10 +16,12 @@ import org.junit.jupiter.api.Assumptions;
 public enum TestDb {
     PG("pg.jar", "org.postgresql.Driver", "postgresql", "jdbc:postgresql://127.0.0.1:55432/shop", 55432),
     MY("my.jar", "com.mysql.cj.jdbc.Driver", "mysql", "jdbc:mysql://127.0.0.1:53306/shop?allowPublicKeyRetrieval=true&useSSL=false", 53306),
-    H2("h2.jar", "org.h2.Driver", "generic", null, 0);
+    SQLITE("sqlite-jdbc-3.55.0.0.jar", "org.sqlite.JDBC", "sqlite", null, 0),
+    H2("h2.jar", "org.h2.Driver", "h2", null, 0);
 
     public final String jar, driverClass, profile, url;
     private final int port;
+    private ClassLoader loader;
 
     TestDb(String jar, String driverClass, String profile, String url, int port) {
         this.jar = jar;
@@ -37,6 +39,8 @@ public enum TestDb {
     public Path jarPath() { return projectRoot().resolve("dev/jars").resolve(jar); }
 
     public static Path workerJar() { return projectRoot().resolve("worker/target/dbmcp-worker.jar"); }
+
+    static Path work() { return projectRoot().resolve("core/target/work"); }
 
     public static String sha256(Path p) {
         try {
@@ -56,6 +60,22 @@ public enum TestDb {
         }
     }
 
+    /** 試験の本体の中でドライバを読み込み、SQLを流す。ファイルのDBを用意するために使う。 */
+    public java.sql.Connection connect(String url, String user, String password) throws Exception {
+        assumeRunning();
+        if (loader == null) loader = new java.net.URLClassLoader(new java.net.URL[] {jarPath().toUri().toURL()}, ClassLoader.getPlatformClassLoader());
+        java.util.Properties p = new java.util.Properties();
+        if (!user.isEmpty()) p.setProperty("user", user);
+        p.setProperty("password", password);
+        return ((java.sql.Driver) loader.loadClass(driverClass).getDeclaredConstructor().newInstance()).connect(url, p);
+    }
+
+    public void run(String url, String user, String password, String... sqls) throws Exception {
+        try (java.sql.Connection c = connect(url, user, password); java.sql.Statement s = c.createStatement()) {
+            for (String sql : sqls) s.execute(sql);
+        }
+    }
+
     public Map<String, Object> hello() {
         return Map.of("type", "hello", "protocol", 1, "profile", profile, "driverClass", driverClass,
                 "jars", List.of(Map.of("path", jarPath().toString(), "sha256", sha256(jarPath()))));
@@ -64,7 +84,7 @@ public enum TestDb {
     public WorkerProcess start(String url, String user, String password) throws Exception {
         assumeRunning();
         return new WorkerProcess(workerJar(), hello(),
-                Map.of("type", "configure", "url", url, "user", user, "password", password), Duration.ofSeconds(2));
+                Map.of("type", "configure", "url", url, "user", user, "password", password), Duration.ofSeconds(2), work());
     }
 
     public WorkerProcess start(String user) throws Exception {

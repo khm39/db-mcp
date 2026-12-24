@@ -11,7 +11,8 @@ record Reading(
         boolean eString, // E'…' の中だけ \ が効く（PostgreSQL）
         boolean bracketName, // [名前]（SQL Server）
         boolean backtickName, // `名前`（MySQL）
-        boolean crEndsComment) { // CRだけでも行コメントが終わる
+        boolean crEndsComment, // CRだけでも行コメントが終わる
+        boolean slashComment) { // // から行末までコメント（H2）
 
     /** 引用符の中の \ の効き方。 */
     enum Backslash { NONE, SINGLE_QUOTES, ALL_QUOTES }

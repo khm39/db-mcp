@@ -39,7 +39,8 @@ final class Doctor {
         this.out = out;
     }
 
-    enum Account { READ_ONLY, UNVERIFIED, FAILED }
+    /** UNKNOWN は、権限の一覧からは分からず、--write-test でも試していないもの。 */
+    enum Account { READ_ONLY, UNVERIFIED, UNKNOWN, FAILED }
 
     /** 表は作らず、書き込みもしない。 */
     Account check(String name) {
@@ -55,17 +56,22 @@ final class Doctor {
                 out.accept("✓ 接続できました: " + r.get("product") + " " + first(r.get("productVersion")) + " / " + r.get("driver") + " " + first(r.get("driverVersion")));
                 out.accept("verified".equals(r.get("readOnlyTransaction")) ? "✓ 読み取り専用のトランザクションになることを確かめました"
                         : "- この製品では、読み取り専用のトランザクションになったかを確かめられません");
+                Object readOnly = r.get("accountReadOnly");
+                List<?> findings = r.get("findings") instanceof List<?> f ? f : List.of();
                 WriteTest t = new Approvals(home).writeTest(key, e);
-                boolean generic = e.driver().profile().equals("generic");
-                if (generic ? t != null && t.readRefused() : Boolean.TRUE.equals(r.get("accountReadOnly"))) {
-                    out.accept(generic ? "✓ 読み取り用アカウントで書き込めないことを、--write-test で確かめてあります" : "✓ 読み取り用アカウントには、書き込む権限がありません");
+                if (Boolean.TRUE.equals(readOnly)) {
+                    out.accept(findings.isEmpty() ? "✓ 読み取り用アカウントには、書き込む権限がありません" : "✓ 書き込めないことを確かめました。" + findings.getFirst());
+                    return Account.READ_ONLY;
+                }
+                if (readOnly == null && t != null && t.readRefused()) {
+                    out.accept("✓ 読み取り用アカウントで書き込めないことを、--write-test で確かめてあります");
                     return Account.READ_ONLY;
                 }
                 out.accept("! 読み取り用アカウントで書き込めないことを、確かめられませんでした");
-                if (r.get("findings") instanceof List<?> f) f.forEach(x -> out.accept("    " + x.toString().replace("<名前>", name)));
+                findings.forEach(x -> out.accept("    " + x.toString().replace("<名前>", name)));
                 out.accept(e.config().read().allowUnverified() ? "  allow_unverified = true なので、確認なしで読みます"
                         : "  このままでも使えますが、読み取りのたびに確認のフォームが出ます");
-                return Account.UNVERIFIED;
+                return readOnly == null && t == null ? Account.UNKNOWN : Account.UNVERIFIED;
             }
         } catch (DbmcpException x) {
             out.accept("✗ " + Service.describe(x).replaceFirst("\n.*", ""));
