@@ -19,10 +19,6 @@ Issues are public. Remove passwords, host names and real data before you post.
 
 [Open an issue](https://github.com/khm39/db-mcp/issues/new) and describe what you want to do and why the current behavior is not enough. For anything larger than a small fix, please agree on the approach in an issue before you write code.
 
-## License
-
-DB MCP does not have a license yet. Until it has one, please open an issue before you send code, so that we can first agree on how it may be used.
-
 ## Send a pull request
 
 1. Fork the repository and create a branch from `main`.
@@ -37,3 +33,7 @@ GitHub Actions runs the tests on every pull request. On your first one, it may w
 ## Language
 
 Write documentation and pull request descriptions in English. DB MCP's messages and the comments in the code are in Japanese. If you do not write Japanese, write them in English and mention it in the pull request.
+
+## License
+
+DB MCP is licensed under the [Apache License 2.0](LICENSE). As section 5 of the license says, what you send for inclusion in DB MCP is under the same license, unless you state otherwise.
