@@ -28,10 +28,10 @@ class SetupE2eTest {
         Path settings = Files.createDirectories(dir.resolve(".claude")).resolve("settings.json");
         Files.writeString(settings, SETTINGS);
         try (Tty t = home.setup()) {
-            t.answer("Claude Codeに登録しますか.*: ", "");
-            t.answer("Claude Desktopに登録しますか.*: ", "");
-            t.answer("ほかのアプリに貼り付ける設定を表示しますか.*: ", "");
-            t.answer("行いますか", "");
+            t.answer("Register with Claude Code\\?.*: ", "");
+            t.answer("Register with Claude Desktop\\?.*: ", "");
+            t.answer("Show settings to paste into another app\\?.*: ", "");
+            t.answer("Continue\\?", "");
             t.finish(0);
         }
 
@@ -49,21 +49,21 @@ class SetupE2eTest {
         assertEquals(home.script().toString(), server.get("command"));
         assertEquals(List.of("serve"), server.get("args"));
 
-        assertFalse(Files.exists(dir.resolve(".config/Claude")), "使っていないアプリには登録しない");
+        assertFalse(Files.exists(dir.resolve(".config/Claude")), "does not register with an app that is not in use");
         assertEquals(0, home.withoutTerminal("setup", "--check").exit());
         try (Tty again = home.dbmcp("setup", "--client", "claude-code")) {
-            again.expect("変えるものはありません");
+            again.expect("There is nothing to change");
             again.finish(0);
         }
     }
 
-    /** 引数で全部決めれば、端末がなくても登録できる。外すのは、人が端末で確かめたときだけ。 */
+    /** If everything is given as arguments, it registers even without a terminal. Removing needs a person to confirm in a terminal. */
     @Test void registersWithClaudeDesktopFromArguments() throws Exception {
         UserHome home = UserHome.installed(dir);
         Path config = Files.createDirectories(dir.resolve(".config/Claude")).resolve("claude_desktop_config.json");
         String before = "{\"preferences\": {\"theme\": \"dark\"}, \"mcpServers\": {\"files\": {\"command\": \"files\"}}}";
         Files.writeString(config, before);
-        assertEquals(1, home.withoutTerminal("setup", "--client", "claude-desktop").exit(), "確認に答える人がいない");
+        assertEquals(1, home.withoutTerminal("setup", "--client", "claude-desktop").exit(), "nobody is there to confirm");
         assertEquals(before, Files.readString(config));
 
         Output o = home.withoutTerminal("setup", "--client", "claude-desktop,other", "--yes");
@@ -76,11 +76,11 @@ class SetupE2eTest {
 
         assertEquals(1, home.withoutTerminal("setup", "--remove", "--client", "claude-desktop").exit());
         try (Tty t = home.dbmcp("setup", "--remove", "--client", "claude-desktop")) {
-            t.answer("行いますか.*: ", "y");
+            t.answer("Continue\\?.*: ", "y");
             t.finish(0);
         }
         assertEquals(UserHome.json(before), UserHome.json(Files.readString(config)));
         assertEquals(1, home.withoutTerminal("setup", "--check", "--client", "claude-desktop").exit());
-        assertEquals(0, home.withoutTerminal("setup", "--check").exit(), "Claude Codeの登録は残る");
+        assertEquals(0, home.withoutTerminal("setup", "--check").exit(), "the registration with Claude Code remains");
     }
 }

@@ -13,7 +13,7 @@ import java.util.Base64;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-/** パスワードの暗号と、設定の承認の印に使う鍵。 */
+/** The key used to encrypt passwords and to mark approved settings. */
 public final class Key {
     private final byte[] bytes;
 
@@ -21,17 +21,17 @@ public final class Key {
 
     public static Key load(Path file) throws DbmcpException {
         try {
-            if (!Files.exists(file)) throw unavailable("鍵のファイルがありません");
-            if (!SecureFiles.isPrivate(file)) throw unavailable("鍵のファイルを本人以外も読める状態です。権限を本人だけにしてください");
+            if (!Files.exists(file)) throw unavailable("The key file is missing");
+            if (!SecureFiles.isPrivate(file)) throw unavailable("Others can read the key file. Restrict its permissions to yourself");
             byte[] b = Base64.getDecoder().decode(Files.readString(file).strip());
-            if (b.length != 32) throw unavailable("鍵の長さが違います");
+            if (b.length != 32) throw unavailable("The key has the wrong length");
             return new Key(b);
         } catch (IOException | IllegalArgumentException e) {
-            throw unavailable("鍵のファイルを読めません");
+            throw unavailable("The key file cannot be read");
         }
     }
 
-    /** なければ乱数で作る。端末のコマンドだけが呼ぶ。 */
+    /** Creates a random key if there is none. Only terminal commands call this. */
     public static Key loadOrCreate(Path file) throws DbmcpException, IOException {
         if (!Files.exists(file)) {
             if (!Files.isDirectory(file.getParent())) SecureFiles.createDirectory(file.getParent());
@@ -44,7 +44,7 @@ public final class Key {
 
     SecretKeySpec aes() { return new SecretKeySpec(bytes, "AES"); }
 
-    /** 用途ごとに別の鍵を導いて、印を作る。 */
+    /** Derives a separate key for each purpose and makes a mark with it. */
     public String mac(String purpose, String text) {
         byte[] derived = hmac(bytes, "db-mcp/" + purpose + "/v1");
         return Base64.getEncoder().encodeToString(hmac(derived, text));

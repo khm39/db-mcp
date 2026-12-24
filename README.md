@@ -20,8 +20,6 @@ DB MCP runs on your own PC and needs no other application to be open.
 
 DB MCP is at version 0.3.1 and has only been tested on Linux. Try it on a development database first. See [what has been tested](#what-has-and-has-not-been-tested) and [security](docs/security.md) for its limits.
 
-DB MCP's own messages, prompts and forms are in Japanese.
-
 ## Supported apps
 
 Any app that can start a local (stdio) MCP server can use DB MCP. The app decides which confirmations you can use:
@@ -101,7 +99,7 @@ To remove DB MCP from Claude Code and Claude Desktop, run `~/.db-mcp/bin/db-mcp 
 
 | | |
 |---|---|
-| Tested | Linux, PostgreSQL 16, SQLite 3.55, H2 2.6. Outside the supported list, MySQL 8.4. With Claude Code 2.1.358: registration, the confirmation forms for reads and changes, "このセッション中は許可" (allow for this session), `/clear`, and Esc during a change. With Codex CLI 0.180.0: the settings to paste, and the confirmation form for reads. With Gemini CLI 0.74.1: connecting |
+| Tested | Linux, PostgreSQL 16, SQLite 3.55, H2 2.6. Outside the supported list, MySQL 8.4. With Claude Code 2.1.358: registration, the confirmation forms for reads and changes, "Allow for this session", `/clear`, and Esc during a change. With Codex CLI 0.180.0: the settings to paste, and the confirmation form for reads. With Gemini CLI 0.74.1: connecting |
 | Not tested | macOS and Windows. Claude Desktop, Cursor and VS Code. Running with the Bash sandbox enabled. Connecting to MariaDB, SQL Server or Oracle. Writing to a production database. Calls from subagents |
 
 The tests with Claude Code and Codex used a fake AI that gives scripted responses.

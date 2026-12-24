@@ -1,4 +1,4 @@
-// ドライバ用プロセスのjar（workerのshadowJar）を、workerJarFile として受け取るモジュールの設定
+// For modules that receive the jar of the driver process (shadowJar of worker) as workerJarFile
 plugins {
     id("db-mcp.java-conventions")
 }

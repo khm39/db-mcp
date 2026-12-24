@@ -28,15 +28,15 @@ class LogViewTest {
         return String.join("\n", lines);
     }
 
-    /** 接続先の名前も、AIが自由に書ける。 */
+    /** The AI can also write anything as the name of a connection. */
     @Test void controlCharactersCannotReachTheTerminal() throws Exception {
         String s = shown("connection", "x\u001b[2J\r\u001b]0;t\u0007", "sql", "SELECT \u001b[31m1", "reason", "\u001b[1A");
         assertFalse(s.chars().anyMatch(c -> c < 0x20 && c != '\n'), s);
     }
 
     @Test void onlyAKnownRollbackIsShownAsOne() throws Exception {
-        assertTrue(shown("changedRows", 3, "committed", false).contains("3行を変更（取り消し）"));
-        assertTrue(shown("changedRows", 3, "committed", true).contains("3行を変更  "));
-        assertFalse(shown("changedRows", 3, "error", "OUTCOME_UNKNOWN").contains("取り消し"));
+        assertTrue(shown("changedRows", 3, "committed", false).contains("changed rows: 3 (rolled back)"));
+        assertTrue(shown("changedRows", 3, "committed", true).contains("changed rows: 3  "));
+        assertFalse(shown("changedRows", 3, "error", "OUTCOME_UNKNOWN").contains("rolled back"));
     }
 }

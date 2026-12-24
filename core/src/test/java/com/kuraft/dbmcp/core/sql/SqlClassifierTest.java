@@ -57,7 +57,7 @@ class SqlClassifierTest {
 
     static SqlClassifier.Statement read(String sql, Dialect d) { return assertDoesNotThrow(() -> SqlClassifier.read(sql, d), sql); }
 
-    /** 件数を確かめられる文と、自動で付いた番号を取れる文。 */
+    /** Which statements allow the count to be checked, and which allow the generated keys to be returned. */
     @Test void whatAChangeNeeds() {
         for (String sql : List.of("INSERT INTO t VALUES (1)", "INSERT INTO t SELECT * FROM s", "UPDATE t SET a = 1 WHERE b = 2", "DELETE FROM t WHERE a = 1", "WITH s AS (SELECT 1) UPDATE t SET a = 1 WHERE b = 2",
                 "MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 1 WHEN NOT MATCHED THEN INSERT VALUES (1)", "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 2",
@@ -78,7 +78,7 @@ class SqlClassifierTest {
     }
 
     @Test void refusals() {
-        allRefused(ErrorCode.UNCLASSIFIED, "", "  ", "-- だけ", ";", "CALL p()", "DO $$ BEGIN END $$", "GRANT SELECT ON t TO u", "SET x = 1", "COMMIT", "BEGIN", "ROLLBACK",
+        allRefused(ErrorCode.UNCLASSIFIED, "", "  ", "-- only", ";", "CALL p()", "DO $$ BEGIN END $$", "GRANT SELECT ON t TO u", "SET x = 1", "COMMIT", "BEGIN", "ROLLBACK",
                 "COPY t TO '/tmp/x'", "LOCK TABLE t", "EXEC sp_who", "{call p()}", "PRAGMA x", "ATTACH 'a'", "LOAD DATA INFILE 'x' INTO TABLE t", "HANDLER t OPEN", "USE db",
                 "SELECT * INTO x FROM t", "SELECT 1 INTO OUTFILE '/tmp/x'", "SELECT * FROM t FOR UPDATE", "SELECT * FROM t WHERE a = 1 FOR NO KEY UPDATE",
                 "WITH a AS (SELECT 1) SELECT * FROM a FOR UPDATE", "WITH a AS (SELECT 1) SELECT * INTO x FROM a",
@@ -89,7 +89,7 @@ class SqlClassifierTest {
         allRefused(ErrorCode.MULTIPLE_STATEMENTS, "SELECT 1; SELECT 2", "SELECT 1; COMMIT;", "COMMIT; INSERT INTO t VALUES (1)", "SELECT 1;; ", "SELECT 1 /* a */ ; /* b */ DROP TABLE t");
     }
 
-    /** 方言の読み違いで、隠れた文を見逃さないか。 */
+    /** Whether misreading the dialect could miss a hidden statement. */
     @Test void hiddenStatements() {
         String multi = ErrorCode.MULTIPLE_STATEMENTS.name();
         refused(ErrorCode.MULTIPLE_STATEMENTS, POSTGRESQL,
@@ -105,7 +105,7 @@ class SqlClassifierTest {
         assertNotNull(multi);
     }
 
-    /** SQL Serverは、; がなくても次の文を続けて実行する。 */
+    /** SQL Server runs the next statement even without a ; before it. */
     @Test void statementsWithoutSemicolons() {
         refused(ErrorCode.UNCLASSIFIED, UNKNOWN, "SELECT 1 EXEC sp_x", "SELECT * FROM t EXECUTE ('x')", "UPDATE t SET a = 1 WHERE b = 2 COMMIT", "DELETE FROM t WHERE a = 1 ROLLBACK", "SELECT 1 SHUTDOWN",
                 "INSERT INTO t VALUES (1) DROP TABLE u", "INSERT INTO t VALUES (1) DELETE FROM u", "TRUNCATE TABLE t DROP TABLE u", "CREATE TABLE x (a int) DROP TABLE t", "DROP TABLE x DELETE FROM t",
@@ -124,7 +124,7 @@ class SqlClassifierTest {
         refused(ErrorCode.UNCLASSIFIED, UNKNOWN, "SELECT 1 // '\n; DROP TABLE t //'");
     }
 
-    /** でたらめなSQLを本物のDBに書き込めるつなぎ方で流し、読み取りと判定したものがDBを変えないことを確かめる。 */
+    /** Runs random SQL on real databases over connections that can write, and checks that nothing classified as a read changes the database. */
     @Test void readsNeverChangeRealDatabases(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         String[] parts = {"SELECT 1", "SELECT * FROM t", ";", ";", "DROP TABLE t", "DELETE FROM t", "INSERT INTO t VALUES (2)", "REPLACE INTO t VALUES (3)", "CREATE TABLE z (a int)", "--", "//", "#", "\n", "\n", "\r",
                 "/*", "*/", "'", "'", "\"", "`", "[", "]", "$$", "$a$", "\\", "''", "WITH a AS (", ")", "RETURNING *", "UNION", "INTO", "EXPLAIN", "VALUES (1)", "\u3000", "\u000b", "\0"};
@@ -149,7 +149,7 @@ class SqlClassifierTest {
                         p.execute();
                         worked++;
                     } catch (java.sql.SQLException e) {
-                        // 文法の間違い。途中まで実行されていないかを、下で確かめる。
+                        // A syntax error. Whether part of it ran is checked below.
                     }
                     try (var r = s.executeQuery("SELECT count(*), max(a) FROM t")) {
                         assertTrue(r.next() && r.getInt(1) == 1 && r.getInt(2) == 1, d + ": " + sql);
@@ -157,13 +157,13 @@ class SqlClassifierTest {
                         fail(d + ": " + sql);
                     }
                 }
-                System.out.println(d + ": 読み取りと判定 " + reads + "、実行できた " + worked);
-                assertTrue(worked > 500, d + ": 実行できた数が少なすぎる: " + worked);
+                System.out.println(d + ": classified as a read: " + reads + ", ran: " + worked);
+                assertTrue(worked > 500, d + ": too few statements ran: " + worked);
             }
         }
     }
 
-    /** 部品をでたらめにつないでも、JSqlParserが変更と読むSQLを読み取りと認めない。 */
+    /** Even for random combinations of parts, SQL that JSqlParser reads as a change is not accepted as a read. */
     @Test void agreesWithAnotherParser() {
         String[] parts = {"SELECT", "1", "FROM t", "WHERE a = 'x'", "WITH a AS (", ")", "DELETE FROM t", "INSERT INTO t VALUES (1)", "UPDATE t SET a = 1", ";", "--", "\n", "/*", "*/",
                 "'", "\"", "INTO x", "DROP TABLE t", "*", ",", "UNION", "FOR UPDATE", "TRUNCATE TABLE t", "RETURNING *", "SELECT * FROM a", "''", "VALUES (1)", "CREATE TABLE z (a int)"};
@@ -185,12 +185,12 @@ class SqlClassifierTest {
             try {
                 statements = CCJSqlParserUtil.parseStatements(sql);
             } catch (Exception | Error e) {
-                continue; // 相手が読めないSQLでは比べられない
+                continue; // SQL that the other parser cannot read cannot be compared
             }
             parsed++;
             assertEquals(1, statements.size(), sql);
             assertInstanceOf(Select.class, statements.getFirst(), sql);
         }
-        assertTrue(parsed > 300, "比べた数が少なすぎる: " + parsed + " / " + reads);
+        assertTrue(parsed > 300, "too few statements were compared: " + parsed + " / " + reads);
     }
 }

@@ -28,7 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/** 変更の下見と実行。本物のDBで、件数、取り消し、確認を確かめる。 */
+/** Previewing and running changes. Checks row counts, rollbacks and confirmations with real databases. */
 class ChangesTest {
     static final String ALLOW = "change = \"allow\"\nrisky_change = \"allow\"\nschema = \"allow\"\n";
     static final String ASK = "change = \"ask\"\nrisky_change = \"ask\"\nschema = \"ask\"\n";
@@ -63,9 +63,16 @@ class ChangesTest {
         s = new Service(t.home, TestDb.workerJar(), Clock.systemUTC());
     }
 
-    @AfterEach void stop() { s.close(); }
+    @AfterEach void stop() {
+        s.close();
+        // If one of the three lines wraps, the place of the full SQL no longer fits in the form. ~/.db-mcp/pending/ and the file name take 41 characters. A cut line is 74 and " …".
+        for (String message : asked) {
+            List<String> lines = message.lines().toList();
+            assertTrue(lines.get(0).length() <= 76 && lines.get(1).length() <= 76 && lines.get(2).indexOf(": ") + 2 + 41 <= 76, message);
+        }
+    }
 
-    /** 表を用意して、書き込める接続先を作る。 */
+    /** Prepares the tables and creates a connection that can write. */
     Entry open(TestDb db, String name, String permissions, String more) throws Exception {
         t.driver(db, db.profile);
         String url = url(db), user = db == TestDb.SQLITE ? "" : db == TestDb.H2 ? "sa" : "rw", password = db == TestDb.H2 ? "pw" : "rw-secret-pw";
@@ -110,7 +117,7 @@ class ChangesTest {
     static List<List<Object>> one(Object... p) { return List.of(Arrays.asList(p)); }
 
     Map<String, Object> change(String connection, String sql, Integer expected, Object... p) throws DbmcpException {
-        return s.change(caller(null), connection, sql, one(p), "試験", expected);
+        return s.change(caller(null), connection, sql, one(p), "test", expected);
     }
 
     Map<String, Object> preview(String connection, String sql, Object... p) throws DbmcpException { return s.previewChange(caller(null), connection, sql, one(p)); }
@@ -143,10 +150,10 @@ class ChangesTest {
 
         DbmcpException wrong = fails(() -> change("w", "UPDATE w_parent SET name = 'x' WHERE n <= 3", 1));
         assertEquals(ErrorCode.ROW_COUNT_MISMATCH, wrong.code);
-        assertTrue(wrong.getMessage().contains("3 行"), wrong.getMessage());
+        assertTrue(wrong.getMessage().contains("3 rows"), wrong.getMessage());
         failsWith(ErrorCode.TOO_MANY_ROWS, () -> change("w", "UPDATE w_parent SET name = 'x'", 5));
         failsWith(ErrorCode.INVALID_ARGUMENT, () -> change("w", "UPDATE w_parent SET name = 'x' WHERE n = 1", null));
-        assertTrue(preview("w", "UPDATE w_parent SET name = 'x'").get("note").toString().contains("上限"));
+        assertTrue(preview("w", "UPDATE w_parent SET name = 'x'").get("note").toString().contains("over the limit"));
         assertEquals(before, all("w"));
 
         Map<String, Object> r = change("w", "UPDATE w_parent SET name = ? WHERE n = ?", 1, "新しい", 2);
@@ -165,7 +172,7 @@ class ChangesTest {
         String before = all("w");
         Map<String, Object> p = preview("w", "DELETE FROM w_parent WHERE id = 1");
         assertEquals(1, ((Number) p.get("changedRowCount")).intValue());
-        if (db == TestDb.H2) assertNull(p.get("otherChangedRowCount"), "H2では数えられない");
+        if (db == TestDb.H2) assertNull(p.get("otherChangedRowCount"), "H2 cannot count them");
         else {
             assertEquals(4, ((Number) p.get("otherChangedRowCount")).intValue(), p.toString());
             failsWith(ErrorCode.TOO_MANY_ROWS, () -> change("w", "DELETE FROM w_parent WHERE id = 1", 1));
@@ -188,7 +195,7 @@ class ChangesTest {
         s.previewChange(caller(null), "w", sql, sets);
         DbmcpException x = fails(() -> s.change(caller(null), "w", "INSERT INTO w_child VALUES (?, ?)", List.of(List.of(100, 1), List.of(100, 1)), "r", 2));
         assertEquals(ErrorCode.SQL_ERROR, x.code);
-        assertTrue(x.getMessage().contains("2組目") && x.getMessage().contains("確定していません"), x.getMessage());
+        assertTrue(x.getMessage().contains("Parameter set 2") && x.getMessage().contains("not committed"), x.getMessage());
         assertEquals(before, all("w"));
         assertEquals(true, s.change(caller(null), "w", sql, sets, "r", 3).get("committed"));
         assertTrue(all("w").startsWith("[[1, a, 1], [2, b, 2], [3, c, 3]"));
@@ -201,18 +208,18 @@ class ChangesTest {
         open(db, "w", ALLOW, "");
         Map<String, Object> r = change("w", "INSERT INTO w_parent (name, n) VALUES (?, ?)", 1, "new", 6);
         assertTrue(r.get("generatedKeys").toString().contains("[[6]]"), r.toString());
-        assertFalse(r.get("generatedKeys").toString().contains("new"), "番号の列だけを返す");
-        if (db != TestDb.MY) { // この試験のMySQLにはMyISAMの表があるので、まとめて変えられない
+        assertFalse(r.get("generatedKeys").toString().contains("new"), "returns only the key column");
+        if (db != TestDb.MY) { // The MySQL in this test has a MyISAM table, so several sets at once are not possible
             r = s.change(caller(null), "w", "INSERT INTO w_parent (name, n) VALUES (?, ?)", List.of(List.of("x", 7), List.of("y", 8)), "r", 2);
             assertTrue(r.get("generatedKeys").toString().contains("[[7], [8]]"), r.toString());
         }
-        // 番号の付かない表
+        // A table without generated keys
         r = change("w", "INSERT INTO w_child VALUES (77, 3)", 1);
         assertEquals(true, r.get("committed"));
         if (db == TestDb.PG || db == TestDb.SQLITE) {
             r = change("w", "DELETE FROM w_parent WHERE n = 8 RETURNING id, name", 1);
             assertEquals("[[8, y]]", r.get("rows").toString());
-            assertNull(preview("w", "DELETE FROM w_parent WHERE n = 7 RETURNING id, name").get("rows"), "下見は件数だけ");
+            assertNull(preview("w", "DELETE FROM w_parent WHERE n = 7 RETURNING id, name").get("rows"), "a preview returns only the count");
         }
     }
 
@@ -261,22 +268,22 @@ class ChangesTest {
     @Test void askShowsTheCountAndCanLastForTheSession() throws Exception {
         tables(TestDb.SQLITE);
         open(TestDb.SQLITE, "ask", ASK, "");
-        // 間違ったSQLや件数では人を呼ばない
+        // Does not bother a person with wrong SQL or a wrong count
         failsWith(ErrorCode.SQL_ERROR, () -> change("ask", "UPDATE w_parent SET nope = 1 WHERE id = 1", 1));
         failsWith(ErrorCode.ROW_COUNT_MISMATCH, () -> change("ask", "DELETE FROM w_parent WHERE id <= 2", 1));
         preview("ask", "DELETE FROM w_parent WHERE id <= 2");
         assertTrue(asked.isEmpty());
-        s.change(caller("S1"), "ask", "DELETE FROM w_parent WHERE id = ?", one(1), "古い行を\n消す", 1);
-        assertEquals("ask（開発）でデータを変えます。1 行（連動してほかに 4 行）\nDELETE FROM w_parent WHERE id = ?", asked.getFirst().substring(0, asked.getFirst().lastIndexOf('\n')));
-        assertTrue(full.contains("-- 理由: 古い行を 消す\n-- パラメータ: [1]\nDELETE"), full);
+        s.change(caller("S1"), "ask", "DELETE FROM w_parent WHERE id = ?", one(1), "delete an\nold row", 1);
+        assertEquals("ask (development): Change data. 1 row (plus 4 as a side effect)\nDELETE FROM w_parent WHERE id = ?", asked.getFirst().substring(0, asked.getFirst().lastIndexOf('\n')));
+        assertTrue(full.contains("-- Reason: delete an old row\n-- Parameters: [1]\nDELETE"), full);
         answer = Answer.SESSION;
         s.change(caller("S1"), "ask", "UPDATE w_parent SET n = 9 WHERE id = 2", one(), "r", 1);
         assertEquals(List.of(true, true), offered);
         s.change(caller("S1"), "ask", "UPDATE w_parent SET n = 10 WHERE id = 2", one(), "r", 1);
         assertEquals(2, asked.size());
-        // 許しても、件数は確かめる
+        // Even when it is allowed, the count is checked
         failsWith(ErrorCode.ROW_COUNT_MISMATCH, () -> s.change(caller("S1"), "ask", "UPDATE w_parent SET n = 1 WHERE id > 2", one(), "r", 1));
-        // 危険な変更と表定義は、毎回確認する
+        // Risky changes and schema changes are confirmed every time
         s.change(caller("S1"), "ask", "UPDATE w_parent SET n = 11", one(), "r", 4);
         s.change(caller("S1"), "ask", "CREATE TABLE w_new (id int)", one(), "r", null);
         assertEquals(4, asked.size());
@@ -318,8 +325,8 @@ class ChangesTest {
         tables(TestDb.H2);
         open(TestDb.H2, "ask", ASK, "");
         change("ask", "TRUNCATE TABLE w_child", null);
-        assertTrue(asked.getFirst().contains("表の中身をすべて消します。6 行が消えます。取り消せません"), asked.getFirst());
-        // MySQLにMyISAMの表があると、データの変更も危険な変更として扱う
+        assertTrue(asked.getFirst().contains("Delete all rows. 6 rows lost. Cannot undo"), asked.getFirst());
+        // If MySQL has a MyISAM table, data changes are treated as risky changes too
         tables(TestDb.MY);
         open(TestDb.MY, "my", "change = \"allow\"\n", "");
         failsWith(ErrorCode.NOT_PERMITTED, () -> change("my", "UPDATE w_parent SET n = 1 WHERE id = 1", 1));
@@ -328,26 +335,26 @@ class ChangesTest {
         failsWith(ErrorCode.INVALID_ARGUMENT, () -> s.change(caller(null), "my", "UPDATE w_parent SET n = ? WHERE id = 1", List.of(List.of(1), List.of(2)), "r", 2));
         Map<String, Object> r = change("my", "UPDATE w_parent SET n = 100 WHERE id = 1", 3);
         assertEquals(true, r.get("committed"));
-        assertTrue(r.get("note").toString().contains("見込みの 3 行と違います"), r.toString());
+        assertTrue(r.get("note").toString().contains("differs from the expected 3 rows"), r.toString());
     }
 
     @Test void postgresDetails() throws Exception {
         tables(TestDb.PG);
         direct(TestDb.PG, "DROP TABLE IF EXISTS w_defer", "CREATE TABLE w_defer (id int, p int REFERENCES w_parent(id) DEFERRABLE INITIALLY DEFERRED)");
         open(TestDb.PG, "w", ALLOW, "[limits]\ntimeout_seconds = 2\n");
-        // 確定のときまで遅れる制約も、下見で見つける
+        // A preview also finds constraints that are deferred until the commit
         failsWith(ErrorCode.SQL_ERROR, () -> preview("w", "INSERT INTO w_defer VALUES (1, 999)"));
         failsWith(ErrorCode.UNCLASSIFIED, () -> change("w", "WITH d AS (DELETE FROM w_child WHERE id = 1 RETURNING *) SELECT * FROM d", 1));
         String before = all("w");
         DbmcpException x = fails(() -> change("w", "UPDATE w_parent SET n = 5 WHERE id = 1 AND pg_sleep(20) IS NOT NULL", 1));
         assertEquals(ErrorCode.TIMEOUT, x.code);
-        assertTrue(x.getMessage().contains("確定していません"), x.getMessage());
+        assertTrue(x.getMessage().contains("not committed"), x.getMessage());
         assertEquals(before, all("w"));
-        // 変更の途中でDBとの接続が切れても、確定していないと分かる
+        // Even if the connection to the database is lost during the change, it is known not to be committed
         CompletableFuture<DbmcpException> cut = CompletableFuture.supplyAsync(() -> fails(() -> change("w", "UPDATE w_parent SET n = 5 WHERE id = 1 AND pg_sleep(1.9) IS NOT NULL", 1)));
         Thread.sleep(700);
         direct(TestDb.PG, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'rw' AND query LIKE 'UPDATE w_parent%' AND pid <> pg_backend_pid()");
-        assertTrue(cut.get().getMessage().contains("確定していません"), cut.get().getMessage());
+        assertTrue(cut.get().getMessage().contains("not committed"), cut.get().getMessage());
         assertEquals(before, all("w"));
     }
 
@@ -367,7 +374,7 @@ class ChangesTest {
         open(TestDb.SQLITE, "w", ALLOW, "");
         change("w", "UPDATE w_parent SET n = 7 WHERE id = 1", 1);
         String log = logs();
-        assertTrue(log.contains("\"phase\":\"before\"") && log.contains("\"reason\":\"試験\"") && log.contains("\"changedRows\":1") && log.contains("\"committed\":true"), log);
+        assertTrue(log.contains("\"phase\":\"before\"") && log.contains("\"reason\":\"test\"") && log.contains("\"changedRows\":1") && log.contains("\"committed\":true"), log);
         String before = all("w");
         try (var days = Files.list(t.home.logs())) {
             for (Path day : days.toList()) try (var files = Files.list(day)) {
@@ -386,9 +393,9 @@ class ChangesTest {
     void previewsShowTheRowsThatWouldChange(TestDb db) throws Exception {
         tables(db);
         open(db, "w", ALLOW, "");
-        assertEquals("[[2, p2, 2], [3, p3, 3]]", preview("w", "UPDATE w_parent SET name = ? WHERE n BETWEEN ? AND ?", "x", 2, 3).get("sampleRows").toString(), "変更前の値");
+        assertEquals("[[2, p2, 2], [3, p3, 3]]", preview("w", "UPDATE w_parent SET name = ? WHERE n BETWEEN ? AND ?", "x", 2, 3).get("sampleRows").toString(), "the values before the change");
         assertEquals("[[5, p5, 5]]", preview("w", "DELETE FROM w_parent WHERE id = 5").get("sampleRows").toString());
-        assertEquals(5, ((List<?>) preview("w", "UPDATE w_child SET parent = 1").get("sampleRows")).size(), "一部だけ");
+        assertEquals(5, ((List<?>) preview("w", "UPDATE w_child SET parent = 1").get("sampleRows")).size(), "only some of them");
         assertEquals("[[1, 1], [5, 2]]", s.previewChange(caller(null), "w", "DELETE FROM w_child WHERE id = ?", List.of(List.of(1), List.of(5))).get("sampleRows").toString());
         assertNull(preview("w", "INSERT INTO w_child VALUES (9, 1)").get("sampleRows"));
         if (db != TestDb.H2) {
@@ -396,7 +403,7 @@ class ChangesTest {
             assertEquals("[[5, 2], [6, 2]]", preview("w", joined, 3, "p2").get("sampleRows").toString());
         }
         if (db == TestDb.PG) assertEquals("[[5, 2], [6, 2]]", preview("w", "WITH x AS (SELECT ?::int AS id) DELETE FROM w_child c USING x WHERE x.id = c.parent", 2).get("sampleRows").toString());
-        // 読むのに確認が要る接続先では、中身を見せない
+        // On a connection where reading needs confirmation, the contents are not shown
         open(db, "ask", "read = \"ask\"\n" + ALLOW, "");
         Map<String, Object> hidden = preview("ask", "DELETE FROM w_parent WHERE id = 5");
         assertNull(hidden.get("sampleRows"));
@@ -431,11 +438,11 @@ class ChangesTest {
         open(db, "w", ALLOW, "");
         preview("w", "UPDATE w_parent SET name = ? WHERE id = ?", "secret-value", 1);
         failsWith(ErrorCode.ROW_COUNT_MISMATCH, () -> change("w", "UPDATE w_parent SET name = ? WHERE id < ?", 1, "secret-value", 3));
-        assertEquals("", keptValues(), "変えなかったものは残さない");
+        assertEquals("", keptValues(), "nothing is kept if nothing changed");
         change("w", "UPDATE w_parent SET name = ? WHERE id = ?", 1, "secret-value", 1);
         String kept = keptValues();
         assertTrue(kept.contains("\"parameterSets\":[[\"secret-value\",1]]") && kept.contains("[1,\"p1\",1]"), kept);
-        assertFalse(logs().contains("secret-value"), "値は、長く残す記録には書かない");
+        assertFalse(logs().contains("secret-value"), "the values are not written to the log that is kept for long");
         assertTrue(logs().contains("\"savedRows\":1"));
         open(db, "off", ALLOW, "[log]\nkeep_changes = false\n");
         change("off", "UPDATE w_parent SET name = ? WHERE id = ?", 1, "other-value", 2);
@@ -456,7 +463,7 @@ class ChangesTest {
         };
         DbmcpException x = fails(() -> change("ask", "DELETE FROM w_parent WHERE id = 2", 1));
         assertEquals(ErrorCode.APPROVED_COUNT_CHANGED, x.code);
-        assertTrue(x.getMessage().contains("連動してほかに 3 行"), x.getMessage());
+        assertTrue(x.getMessage().contains("plus 3 as a side effect"), x.getMessage());
         assertTrue(all("ask").contains("[50, 2]"));
     }
 
@@ -469,7 +476,7 @@ class ChangesTest {
         Map<String, Object> p = preview("w", "TRUNCATE w_parent CASCADE");
         assertEquals("11", p.get("removedRowCount").toString(), p.toString());
         assertEquals("[w_child, w_parent]", p.get("removedFrom").toString());
-        assertTrue(p.get("note").toString().contains("上限"), p.toString());
+        assertTrue(p.get("note").toString().contains("over the limit"), p.toString());
         failsWith(ErrorCode.TOO_MANY_ROWS, () -> change("w", "TRUNCATE w_parent CASCADE", null));
         failsWith(ErrorCode.TOO_MANY_ROWS, () -> change("w", "DROP TABLE w_parent, w_child CASCADE", null));
         assertEquals(before, all("w"));
@@ -479,13 +486,13 @@ class ChangesTest {
 
         open(TestDb.PG, "ask", ASK, "");
         change("ask", "TRUNCATE w_new", null);
-        assertTrue(asked.getLast().startsWith("ask（開発）で表の中身をすべて消します。3 行（2つの表）が消えます\n"), asked.getLast());
+        assertTrue(asked.getLast().startsWith("ask (development): Delete all rows. 3 rows lost in 2 tables\n"), asked.getLast());
         change("ask", "DROP TABLE w_parent CASCADE", null);
-        assertTrue(asked.getLast().startsWith("ask（開発）で表の定義を変えます。5 行が消えます。") && asked.getLast().contains("DBの知らせ1件"), asked.getLast());
+        assertTrue(asked.getLast().startsWith("ask (development): Change schema. 5 rows lost. ") && asked.getLast().contains("1 DB message"), asked.getLast());
         assertTrue(full.contains("drop cascades to") && full.contains("w_view"), full);
         change("w", "DROP TABLE w_new", null);
         assertEquals("[[0]]", s.query(caller(null), "w", "SELECT count(*) FROM pg_class WHERE relname LIKE 'w_new%'", List.of(), 1).get("rows").toString());
-        // 確認の間に増えた行も、見つける
+        // Also notices rows that were added during the confirmation
         whileAsking = () -> {
             try {
                 direct(TestDb.PG, "INSERT INTO w_child VALUES (51, 2)");
@@ -511,7 +518,7 @@ class ChangesTest {
         change("w", "DROP TABLE IF EXISTS w_new", null);
         open(db, "ask", ASK, "");
         change("ask", "DROP TABLE w_child", null);
-        assertEquals("ask（開発）で表の定義を変えます。6 行が消えます" + (db == TestDb.H2 ? "。取り消せません" : ""), asked.getLast().lines().findFirst().orElseThrow());
+        assertEquals("ask (development): Change schema. 6 rows lost" + (db == TestDb.H2 ? ". Cannot undo" : ""), asked.getLast().lines().findFirst().orElseThrow());
     }
 
     @Test void stoppingTheCallStopsTheChange() throws Exception {
@@ -523,7 +530,7 @@ class ChangesTest {
             Cancellation stop = new Cancellation();
             CompletableFuture.delayedExecutor(1500, java.util.concurrent.TimeUnit.MILLISECONDS).execute(stop::cancel);
             Caller caller = new Caller("execute_sql_change", null, approver, stop);
-            // Askでは、フォームの答えを待っている間に止める
+            // With ask, stop while waiting for the answer to the form
             whileAsking = () -> {
                 try {
                     Thread.sleep(6000);
@@ -547,7 +554,7 @@ class ChangesTest {
         assertFalse(Files.exists(dir.resolve("w.db")));
     }
 
-    /** でたらめな変更を下見しても、データも表の作りも変わらない。 */
+    /** Previewing random changes changes neither the data nor the definitions of the tables. */
     @ParameterizedTest
     @EnumSource(names = {"PG", "SQLITE", "H2"})
     void previewsNeverChangeAnything(TestDb db) throws Exception {
@@ -573,11 +580,11 @@ class ChangesTest {
         assertEquals(before, all("w"));
         failsWith(ErrorCode.SQL_ERROR, () -> s.query(caller(null), "w", "SELECT * FROM w_new", List.of(), 1));
         failsWith(ErrorCode.SQL_ERROR, () -> s.query(caller(null), "w", "SELECT z FROM w_parent", List.of(), 1));
-        System.out.println(db + ": 下見できた数 " + worked);
+        System.out.println(db + ": changes that could be previewed: " + worked);
         assertTrue(worked > 120, "" + worked);
     }
 
-    /** DBが件数を返す表の作成（CREATE TABLE AS）を、データの変更の上限で止めない。 */
+    /** Creating a table where the database returns a row count (CREATE TABLE AS) is not stopped by the limit for data changes. */
     @Test void creatingATableFromRowsIsNotLimited() throws Exception {
         tables(TestDb.PG);
         open(TestDb.PG, "w", ALLOW, "[limits]\nmax_changed_rows = 10\n");
@@ -587,7 +594,7 @@ class ChangesTest {
         assertEquals("[[20]]", s.query(caller(null), "w", "SELECT count(*) FROM w_new", List.of(), 1).get("rows").toString());
     }
 
-    /** 人が件数を見た後で数えられなくなったら、確定しない。 */
+    /** If the rows can no longer be counted after a person saw the count, does not commit. */
     @Test void aCountThatBecomesUnknownIsNotApproved() throws Exception {
         tables(TestDb.PG);
         open(TestDb.PG, "ask", ASK, "");
@@ -599,12 +606,12 @@ class ChangesTest {
             }
         };
         failsWith(ErrorCode.APPROVED_COUNT_CHANGED, () -> change("ask", "TRUNCATE w_child", null));
-        assertTrue(asked.getFirst().contains("6 行が消えます"), asked.getFirst());
+        assertTrue(asked.getFirst().contains("6 rows lost"), asked.getFirst());
         direct(TestDb.PG, "GRANT SELECT ON w_child TO rw");
         assertTrue(all("ask").contains("[6, 2]"));
     }
 
-    /** 確認の前に試した結果を、実行の結果として記録しない。 */
+    /** The result of trying the change before the confirmation is not recorded as the outcome. */
     @Test void theTrialIsNotRecordedAsTheOutcome() throws Exception {
         tables(TestDb.PG);
         open(TestDb.PG, "ask", ASK, "");
@@ -625,10 +632,10 @@ class ChangesTest {
         change("w", "UPDATE w_new SET b = NULL WHERE id = 1", 1);
         assertTrue(keptValues().contains("[1,{\"type\":\"binary\",\"value\":\"AAECAw==\"}]"), keptValues());
         change("w", "UPDATE w_new SET b = ? WHERE id = 1", 1, Map.of("type", "binary", "value", "AAECAw=="));
-        assertTrue(preview("w", "DELETE FROM w_new WHERE id = 1").get("sampleRows").toString().contains("bytes=4"), "AIには中身を返さない");
+        assertTrue(preview("w", "DELETE FROM w_new WHERE id = 1").get("sampleRows").toString().contains("bytes=4"), "the content is not returned to the AI");
     }
 
-    /** SQLiteは、小数を文字列として渡すと、式と比べられない。 */
+    /** SQLite cannot compare a decimal with an expression if it is passed as a string. */
     @Test void typedValuesOnSqlite() throws Exception {
         tables(TestDb.SQLITE);
         open(TestDb.SQLITE, "w", ALLOW, "");
@@ -642,7 +649,7 @@ class ChangesTest {
         open(TestDb.SQLITE, "w", ALLOW, "");
         Map<String, Object> p = preview("w", "UPDATE w_parent SET n = ?2 WHERE id = ?1", 3, 4);
         assertEquals(1, ((Number) p.get("changedRowCount")).intValue());
-        assertNull(p.get("sampleRows"), "番号や名前の付いたパラメータでは、変わる行を抜き出せない");
+        assertNull(p.get("sampleRows"), "with numbered or named parameters, the affected rows cannot be picked out");
         assertNull(preview("w", "UPDATE w_parent SET n = :n WHERE id = :id", 4, 3).get("sampleRows"));
     }
 }

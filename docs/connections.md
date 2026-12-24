@@ -2,8 +2,6 @@
 
 Everything DB MCP uses is in `~/.db-mcp`. Each connection has its own file, `~/.db-mcp/config/connections/NAME.toml`.
 
-DB MCP's own messages, prompts and forms are in Japanese. This page quotes them as they appear, with an English translation.
-
 ## Common tasks
 
 The `db-mcp` command is `~/.db-mcp/bin/db-mcp`. Type the full path, or add `~/.db-mcp/bin` to your `PATH`.
@@ -49,7 +47,7 @@ Some things always need a person at a terminal, and no argument skips them:
 
 ## Confirming reads
 
-"このセッション中は許可" (allow for this session) in the confirmation form ends when you run `/clear` or switch conversations. It lasts 8 hours at most. Only [Claude Code](apps.md) can offer this choice.
+"Allow for this session" in the confirmation form ends when you run `/clear` or switch conversations. It lasts 8 hours at most. Only [Claude Code](apps.md) can offer this choice.
 
 ## Notes for each database
 

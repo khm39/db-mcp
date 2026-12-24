@@ -12,22 +12,22 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** MySQLとMariaDB。 */
+/** MySQL and MariaDB. */
 final class MysqlProfile extends Profile {
     private static final Set<String> READ_PRIVILEGES = Set.of("USAGE", "SELECT", "SHOW VIEW");
 
     @Override Map<String, String> defaults() {
         return Map.of(
-                "tinyInt1isBit", "false", // tinyint(1) の 2 を true にしない
+                "tinyInt1isBit", "false", // Keeps 2 in a tinyint(1) from becoming true
                 "yearIsDateType", "false",
-                "useInformationSchema", "true", // 表のコメントを取るため
-                "netTimeoutForStreamingResults", "0", // 0以外だと、読み終えた後に別の文が流れて警告が消える
+                "useInformationSchema", "true", // To get the comments of tables
+                "netTimeoutForStreamingResults", "0", // With any other value, another statement runs after the reading and the warnings are lost
                 "allowMultiQueries", "false",
                 "allowLoadLocalInfile", "false");
     }
 
     @Override Map<String, String> prepareProperties() {
-        // 初期値のままだと、列の情報を取るだけでドライバがSQLを実行する。DBの側で準備だけさせる。
+        // By default, the driver runs the SQL just to get information about the columns. Make the server only prepare it.
         return Map.of("useServerPrepStmts", "true", "emulateUnsupportedPstmts", "false");
     }
 
@@ -38,7 +38,7 @@ final class MysqlProfile extends Profile {
         try {
             readOnly = one(c, "SELECT @@session.transaction_read_only");
         } catch (SQLException e) {
-            readOnly = one(c, "SELECT @@session.tx_read_only"); // 古いMariaDB
+            readOnly = one(c, "SELECT @@session.tx_read_only"); // Old MariaDB
         }
         if (!"1".equals(readOnly)) throw notReadOnly();
         try (Statement s = c.createStatement()) {
@@ -48,20 +48,20 @@ final class MysqlProfile extends Profile {
 
     @Override boolean verifiesReadOnly() { return true; }
 
-    /** 1行ずつ受け取る。初期値だと、結果を全部メモリに載せる。 */
+    /** Receives one row at a time. By default, the whole result is loaded into memory. */
     @Override void stream(PreparedStatement s) throws SQLException {
         try {
             s.setFetchSize(Integer.MIN_VALUE);
         } catch (SQLException e) {
-            s.setFetchSize(50); // MariaDBのドライバ
+            s.setFetchSize(50); // The MariaDB driver
         }
     }
 
-    /** 1行ずつ受け取る読み方だと、ドライバの警告の欄には入らない。 */
+    /** When rows are received one at a time, the driver does not report the warnings itself. */
     @Override List<String> warnings(Connection c, Statement executed) throws SQLException {
         List<String> r = new ArrayList<>();
         try (Statement s = c.createStatement()) {
-            // 行数の上限が変わると、ドライバが先に別の文を流し、警告が消える。
+            // If the row limit changes, the driver first runs another statement and the warnings are lost.
             s.setMaxRows(executed.getMaxRows());
             try (ResultSet rs = s.executeQuery("SHOW WARNINGS LIMIT 10")) {
                 while (rs.next()) r.add(rs.getString(2) + ": " + rs.getString(3));
@@ -70,7 +70,7 @@ final class MysqlProfile extends Profile {
         return r;
     }
 
-    /** トランザクションのない種類の表が1つでもあれば、トリガーやビューを通して変わりうるので、取り消せないとみなす。 */
+    /** If any table is of a kind without transactions, treats changes as impossible to roll back, because triggers and views could reach it. */
     @Override Change.Reversible reversible(Connection c) throws SQLException {
         String other = one(c, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND COALESCE(ENGINE, '') NOT IN ('InnoDB', 'ndbcluster')"
                 + " AND TABLE_SCHEMA NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')");
@@ -79,7 +79,7 @@ final class MysqlProfile extends Profile {
 
     @Override String rollbackProblem(Connection c) throws SQLException {
         try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("SHOW WARNINGS")) {
-            while (r.next()) if (r.getInt(2) == 1196) return "取り消せない種類の表があり、変更の一部が残りました: " + r.getString(3);
+            while (r.next()) if (r.getInt(2) == 1196) return "Part of the change remains, because a table of a kind that cannot be rolled back is involved: " + r.getString(3);
         }
         return null;
     }
@@ -94,7 +94,7 @@ final class MysqlProfile extends Profile {
         List<String> findings = new ArrayList<>();
         Set<String> roles = new LinkedHashSet<>();
         List<String> grants = list(c, "SHOW GRANTS");
-        // ロールの中のロールも出てくるので、増えなくなるまで調べる。
+        // Roles can contain other roles, so repeat until no more appear.
         for (int before = -1; before != roles.size() && roles.size() <= 100; ) {
             before = roles.size();
             for (String g : grants) roles.addAll(roles(g));
@@ -103,27 +103,27 @@ final class MysqlProfile extends Profile {
         }
         for (String grant : grants) {
             if (!roles(grant).isEmpty()) {
-                if (grant.toUpperCase(Locale.ROOT).endsWith("WITH ADMIN OPTION")) findings.add("ロールをほかのアカウントに渡せます");
+                if (grant.toUpperCase(Locale.ROOT).endsWith("WITH ADMIN OPTION")) findings.add("It can grant roles to other accounts");
                 continue;
             }
             String bad = tooStrong(grant);
-            if (bad != null) findings.add("読み取り以外の権限があります: " + bad);
+            if (bad != null) findings.add("It has permissions other than reading: " + bad);
         }
         return account(findings.isEmpty(), findings.size() > 5 ? findings.subList(0, 5) : findings);
     }
 
-    /** GRANT `r1`@`%`,`r2`@`%` TO … の形なら、ロールの名前。ほかの形なら空。 */
+    /** The role names if the text has the form GRANT `r1`@`%`,`r2`@`%` TO …. Empty for any other form. */
     static List<String> roles(String grant) {
         List<String> parts = split(grant);
         if (parts == null || parts.size() < 2 || !parts.get(0).startsWith("`")) return List.of();
         return parts.subList(0, parts.size() - 1);
     }
 
-    /** 読み取りだけの権限なら null。読めない形は、強い権限として扱う。 */
+    /** Null if the permissions only allow reading. A form that cannot be read counts as too strong. */
     static String tooStrong(String grant) {
-        if (grant.startsWith("REVOKE ")) return null; // 一部のスキーマから権限を外した印
+        if (grant.startsWith("REVOKE ")) return null; // Permissions taken away for some schemas
         List<String> parts = split(grant);
-        if (parts == null) return "読めない形の権限: " + (grant.length() > 80 ? grant.substring(0, 80) : grant);
+        if (parts == null) return "a permission that DB MCP cannot read: " + (grant.length() > 80 ? grant.substring(0, 80) : grant);
         String target = parts.getLast();
         List<String> bad = new ArrayList<>();
         for (String p : parts.subList(0, parts.size() - 1))
@@ -131,10 +131,10 @@ final class MysqlProfile extends Profile {
         if (target.toUpperCase(Locale.ROOT).contains("WITH GRANT OPTION")) bad.add("GRANT OPTION");
         if (bad.isEmpty()) return null;
         String on = target.replaceFirst("(?i)\\s+TO\\s+[`'].*", "");
-        return String.join(", ", bad.size() > 3 ? bad.subList(0, 3) : bad) + (bad.size() > 3 ? " など" : "") + "（" + on + "）";
+        return String.join(", ", bad.size() > 3 ? bad.subList(0, 3) : bad) + (bad.size() > 3 ? " and more" : "") + " (" + on + ")";
     }
 
-    /** 引用符とかっこの外のカンマで分ける。最後の要素は ON または TO の後ろ。 */
+    /** Splits at commas outside quotes and parentheses. The last element is what follows ON or TO. */
     private static List<String> split(String grant) {
         if (!grant.startsWith("GRANT ")) return null;
         List<String> parts = new ArrayList<>();

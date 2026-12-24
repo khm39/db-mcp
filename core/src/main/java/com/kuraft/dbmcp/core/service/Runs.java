@@ -11,7 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** このプロセスで実行したSQLの一覧。 */
+/** The SQL that this process has run. */
 final class Runs {
     private static final int KEEP = 50;
 
@@ -70,7 +70,7 @@ final class Runs {
     synchronized Run start(String connection, String sql, Cancellation cancellation) {
         Run r = new Run("q-" + ++last, connection, sql, cancellation);
         runs.addFirst(r);
-        // 実行中のものは消さない。
+        // Running ones are not removed.
         if (runs.size() > KEEP) runs.remove(lastEnded());
         return r;
     }
@@ -94,13 +94,13 @@ final class Runs {
         synchronized (this) {
             for (Run r : runs) if (r.id.equals(id)) found = r;
         }
-        if (found == null) throw new DbmcpException(ErrorCode.INVALID_ARGUMENT, "この番号のSQLはありません: " + id + "。番号は list_recent_sql_queries で確かめてください");
+        if (found == null) throw new DbmcpException(ErrorCode.INVALID_ARGUMENT, "There is no SQL with this ID: " + id + ". Check the IDs with list_recent_sql_queries");
         boolean active = found.active();
         if (active) found.cancellation.cancel();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("sessionId", id);
         m.put("stopped", active);
-        m.put("detail", active ? "止めるよう頼みました。間に合ったかは、list_recent_sql_queries の status で分かります" : "すでに終わっています");
+        m.put("detail", active ? "Asked it to stop. The status in list_recent_sql_queries shows whether this was in time" : "It has already ended");
         return m;
     }
 }

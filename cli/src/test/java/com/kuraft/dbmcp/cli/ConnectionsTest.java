@@ -11,14 +11,14 @@ class ConnectionsTest {
     @Test void checksTheSqliteFile(@TempDir Path dir) throws Exception {
         assertNull(Connections.sqliteProblem(Files.writeString(dir.resolve("a.db"), "SQLite format 3\0 ...").toString()));
         assertNull(Connections.sqliteProblem("  " + Files.createFile(dir.resolve("empty.db")) + " "));
-        assertTrue(Connections.sqliteProblem(Files.writeString(dir.resolve("b.db"), "SQLite?").toString()).contains("SQLiteのDBではない"));
-        assertTrue(Connections.sqliteProblem(dir.toString()).contains("ファイルがありません"));
-        assertTrue(Connections.sqliteProblem(dir.resolve("none.db").toString()).contains("ファイルがありません"));
+        assertTrue(Connections.sqliteProblem(Files.writeString(dir.resolve("b.db"), "SQLite?").toString()).contains("not a SQLite database"));
+        assertTrue(Connections.sqliteProblem(dir.toString()).contains("The file does not exist"));
+        assertTrue(Connections.sqliteProblem(dir.resolve("none.db").toString()).contains("The file does not exist"));
         assertTrue(Connections.sqliteProblem(dir + "/a.db?open_mode=6").contains("?"));
     }
 
     @Test void confirmationShowsHiddenCharacters() {
-        assertEquals("ro\\u000a  権限\\u001b[2K\\u202e", Connections.visible("ro\n  権限\u001b[2K\u202e"));
+        assertEquals("ro\\u000a  Permissions\\u001b[2K\\u202e", Connections.visible("ro\n  Permissions\u001b[2K\u202e"));
         assertEquals("ユーザー a", Connections.visible("ユーザー a"));
     }
 

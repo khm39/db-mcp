@@ -106,10 +106,10 @@ class ServiceTest {
         assertNotNull(r.get("hint"));
         clock.now = clock.now.plus(Duration.ofMinutes(11));
         assertEquals(ErrorCode.RESULT_EXPIRED, fails(() -> s.fetch(caller(null), id, 0)));
-        // 文字数の上限。長い値は切り、行の途中では切らない
+        // The limit on characters. Cuts long values, but never in the middle of a row
         Map<String, Object> wide = s.query(caller(null), "pg", "SELECT repeat('あ', 3000) a, g FROM generate_series(1, 300) g", List.of(), 1000);
         assertEquals("resultSize", wide.get("truncatedBy"));
-        assertTrue(wide.toString().contains("…（全3000文字）"));
+        assertTrue(wide.toString().contains("… (3000 characters in total)"));
         int size = com.kuraft.dbmcp.wire.Frames.JSON.writeValueAsString(wide).length();
         assertTrue(size <= 20_000 && size > 15_000, "" + size);
         String columns = String.join(", ", java.util.Collections.nCopies(80, "repeat('x', 1000)"));
@@ -144,18 +144,18 @@ class ServiceTest {
 
         t.connection("ask", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "[permissions]\nread = \"ask\"\n");
         s.testConnection(caller(null), "ask");
-        assertTrue(asked.isEmpty(), "接続の確認では尋ねない");
+        assertTrue(asked.isEmpty(), "testing the connection does not ask");
         query("ask", null, "SELECT id\n  FROM   customers\u202E WHERE id = 1".replace("\u202E", ""));
         assertEquals(1, asked.size());
         String[] lines = asked.getFirst().split("\n");
         assertEquals(3, lines.length);
-        assertEquals("ask（開発）で読み取りを実行します", lines[0]);
+        assertEquals("ask (development): Run a read", lines[0]);
         assertEquals("SELECT id FROM customers WHERE id = 1", lines[1]);
-        assertTrue(lines[2].startsWith("SQLの全文: "));
-        assertEquals(List.of(false), offered, "会話の番号がなければ、セッション中の許可を出さない");
+        assertTrue(lines[2].startsWith("Full SQL: "));
+        assertEquals(List.of(false), offered, "without the ID of the conversation, allowing for the session is not offered");
         try (var left = Files.list(t.home.pending())) { assertEquals(0, left.count()); }
         assertEquals(ErrorCode.SQL_ERROR, fails(() -> query("ask", null, "SELECT no_such FROM customers")));
-        assertEquals(1, asked.size(), "間違ったSQLでは人を呼ばない");
+        assertEquals(1, asked.size(), "does not bother a person with wrong SQL");
         answer = Answer.DENIED;
         assertEquals(ErrorCode.APPROVAL_DECLINED, fails(() -> query("ask", null, "SELECT 1")));
         answer = Answer.NO_ANSWER;
@@ -172,29 +172,29 @@ class ServiceTest {
         query("ask", "S1", "SELECT 1");
         assertEquals(List.of(true), offered);
         query("ask", "S1", "SELECT 2");
-        s.metadata(caller("S1"), "ask", "スキーマの一覧", Map.of("what", "schemas"));
+        s.metadata(caller("S1"), "ask", "List schemas", Map.of("what", "schemas"));
         assertEquals(1, asked.size());
         query("ask2", "S1", "SELECT 1");
-        assertEquals(2, asked.size(), "ほかの接続先には効かない");
+        assertEquals(2, asked.size(), "does not apply to other connections");
         query("ask", "S2", "SELECT 1");
-        assertEquals(3, asked.size(), "ほかの会話には効かない");
+        assertEquals(3, asked.size(), "does not apply to other conversations");
         query("ask", null, "SELECT 1");
-        assertEquals(4, asked.size(), "会話が分からなければ使わない");
+        assertEquals(4, asked.size(), "not used if the conversation is not known");
         s.sessions.ended("S1");
         query("ask", "S1", "SELECT 1");
-        assertEquals(5, asked.size(), "/clear で終わる");
+        assertEquals(5, asked.size(), "ends with /clear");
         clock.now = clock.now.plus(Duration.ofHours(8).plusMinutes(1));
         query("ask", "S1", "SELECT 1");
-        assertEquals(6, asked.size(), "8時間で終わる");
+        assertEquals(6, asked.size(), "ends after 8 hours");
         t.connection("ask", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", ask + "[limits]\nmax_rows = 5\n");
         query("ask", "S1", "SELECT 1");
-        assertEquals(7, asked.size(), "設定が変わると終わる");
+        assertEquals(7, asked.size(), "ends when the settings change");
     }
 
     @Test void noticesFromTheHook() {
         s.sessions.calling("S1", "t1");
         assertEquals("S1", s.sessions.sessionOf("t1"));
-        assertNull(s.sessions.sessionOf("t1"), "1回だけ");
+        assertNull(s.sessions.sessionOf("t1"), "only once");
         assertNull(s.sessions.sessionOf(null));
         s.sessions.calling("S1", "t2");
         s.sessions.ended("S1");
@@ -208,11 +208,11 @@ class ServiceTest {
         t.connection("rw", "postgresql", TestDb.PG.url(), "rw", "rw-secret-pw", "");
         query("rw", null, "SELECT 1");
         assertEquals(1, asked.size());
-        assertTrue(asked.getFirst().contains("書き込めないアカウントとは未確認"));
+        assertTrue(asked.getFirst().contains("the account might be able to write"));
         t.connection("rw2", "postgresql", TestDb.PG.url(), "rw", "rw-secret-pw", "allow_unverified = true\n");
         query("rw2", null, "SELECT 1");
         assertEquals(1, asked.size());
-        // 権限の一覧では分からない相手は、--write-test に通っていなければ尋ねる
+        // Where the list of permissions does not tell, asks unless --write-test has passed
         String url = "jdbc:h2:" + dir.resolve("h2db") + ";AUTO_SERVER=TRUE";
         TestDb.H2.run(url, "sa", "x", "create user reader password 'r'");
         Entry h2 = t.connection("h2", "h2", url, "reader", "r", "");
@@ -231,7 +231,7 @@ class ServiceTest {
         assertEquals(ErrorCode.CONFIG_CHANGED, x.code);
         assertTrue(Service.describe(x).endsWith("db-mcp connection review pg"));
         assertTrue(s.listConnections().toString().contains("usable=false"));
-        // 承認の待ち時間に書き換えられた場合
+        // If the settings are changed while waiting for the confirmation
         t.connection("ask", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "[permissions]\nread = \"ask\"\n");
         Caller sneaky = new Caller("test", null, new Approver() {
             @Override public boolean available() { return true; }
@@ -286,7 +286,7 @@ class ServiceTest {
         assertEquals("PostgreSQL", test.get("product"));
     }
 
-    /** 入れ直したパスワードや、取り直した一時的なパスワードを、すぐに使う。 */
+    /** A password that was entered again, or a temporary one that was fetched again, is used right away. */
     @Test void aNewPasswordIsUsedAfterAFailure() throws Exception {
         Entry e = t.connection("pw", "postgresql", TestDb.PG.url(), "ro", "wrong-password", "");
         assertEquals(ErrorCode.CONNECTION_FAILED, fails(() -> query("pw", null, "SELECT 1")));

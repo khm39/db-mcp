@@ -16,7 +16,7 @@ import java.util.TreeMap;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
-/** JDBC共通の方法で、スキーマや表の情報を取る。 */
+/** Reads information about schemas and tables in the way all JDBC drivers share. */
 final class Metadata {
     private static final int PAGE = 200;
     private static final int MAX_TEXT = 1000;
@@ -36,7 +36,7 @@ final class Metadata {
         String schema = (String) m.get("schemaName");
         String kind = (String) m.get("kind");
         int offset = m.get("offset") instanceof Integer i ? i : 0;
-        // スキーマのないDBでは、AIがどちらの欄に名前を入れても同じ意味にする。
+        // In a database without schemas, the AI can put the name in either field with the same meaning.
         if (profile.usesCatalogOnly() && database == null) database = schema;
         if (profile.usesCatalogOnly()) schema = null;
         return switch (String.valueOf(m.get("what"))) {
@@ -46,7 +46,7 @@ final class Metadata {
             case "describe" -> describe(database, schema, kind, (String) m.get("objectName"));
             case "search" -> search(database, schema, kind, (String) m.get("namePattern"), offset);
             case "locate" -> locate(database, schema, (String) m.get("objectName"));
-            default -> throw new Failure("DRIVER_FAILED", "知らない種類です: " + m.get("what"));
+            default -> throw new Failure("DRIVER_FAILED", "Unknown kind of information: " + m.get("what"));
         };
     }
 
@@ -56,7 +56,7 @@ final class Metadata {
         try {
             currentSchema = c.getSchema();
         } catch (SQLException | AbstractMethodError ignored) {
-            // スキーマのないDB。
+            // A database without schemas.
         }
         List<Map<String, Object>> list = new ArrayList<>();
         if (!profile.usesCatalogOnly()) {
@@ -104,7 +104,7 @@ final class Metadata {
         return r;
     }
 
-    /** kind が null なら、表とビューと関数とプロシージャ。索引や型などは、指定したときだけ返す。 */
+    /** If kind is null, tables, views, functions and procedures. Indexes, types and so on are returned only when asked for. */
     private List<Map<String, Object>> objects(String database, String schema, String kind, Predicate<String> name, boolean system)
             throws SQLException, Failure {
         List<Map<String, Object>> list = new ArrayList<>();
@@ -121,7 +121,7 @@ final class Metadata {
         }
         if (!profile.hasRoutines()) {
             if (wanted != null && (wanted.equals("FUNCTION") || wanted.equals("PROCEDURE")))
-                throw new Failure("SQL_ERROR", "この製品は、関数やプロシージャをDBの中に持ちません");
+                throw new Failure("SQL_ERROR", "This product does not store functions or procedures in the database");
             sort(list);
             return list;
         }
@@ -135,7 +135,7 @@ final class Metadata {
             }
         }
         if (wanted == null || wanted.equals("PROCEDURE")) {
-            // 関数もプロシージャとして返すドライバがある。種類の欄は当てにならないので、関数の一覧と比べて除く。
+            // Some drivers return functions as procedures too. Their type column is unreliable, so remove what the list of functions contains.
             Set<String> functions = functionNames(database, schema);
             try (ResultSet r = d.getProcedures(database, pattern(schema), "%")) {
                 while (r.next()) {
@@ -156,7 +156,7 @@ final class Metadata {
         try (ResultSet r = d.getFunctions(database, pattern(schema), "%")) {
             while (r.next()) names.add(r.getString("FUNCTION_CAT") + "\0" + r.getString("FUNCTION_SCHEM") + "\0" + r.getString("SPECIFIC_NAME"));
         } catch (SQLException | AbstractMethodError e) {
-            // 関数の一覧を返せないドライバでは、除かずに返す。
+            // If the driver cannot list functions, return everything.
         }
         return names;
     }
@@ -165,10 +165,10 @@ final class Metadata {
         List<String> all = kinds();
         if (wanted == null)
             return all.stream().filter(t -> t.matches("(BASE |PARTITIONED |FOREIGN |VIRTUAL )?TABLE|(MATERIALIZED )?VIEW")).toArray(String[]::new);
-        // H2などは、表の種類を BASE TABLE と呼ぶ。
+        // H2 and some others call a table BASE TABLE.
         for (String t : wanted.equals("TABLE") ? List.of("TABLE", "BASE TABLE") : List.of(wanted))
             if (all.contains(t)) return new String[] {t};
-        throw new Failure("SQL_ERROR", "この接続先にない種類です: " + wanted + "。使える種類: " + String.join(", ", all));
+        throw new Failure("SQL_ERROR", "This connection has no such kind: " + wanted + ". Available kinds: " + String.join(", ", all));
     }
 
     private void add(List<Map<String, Object>> list, String database, String schema, String kind, String name, String specific,
@@ -179,9 +179,9 @@ final class Metadata {
         m.put("schemaName", schema);
         m.put("kind", kind);
         m.put("name", name);
-        // 同じ名前の関数を引数で分けて持つDBでは、区別できる名前も返す。
+        // Where functions with the same name can differ by their arguments, also return a name that tells them apart.
         if (specific != null && !specific.equals(name)) m.put("specificName", specific);
-        // MySQLは、ビューのコメントの欄に VIEW と入れて返す。
+        // MySQL returns VIEW as the comment of a view.
         if (comment != null && !comment.isBlank() && !comment.equals(kind)) m.put("comment", Values.cut(comment, 200));
         list.add(m);
     }
@@ -203,7 +203,7 @@ final class Metadata {
         return m;
     }
 
-    /** 大文字と小文字を区別しない。* か % があれば名前の全体、なければ一部と比べる。 */
+    /** Ignores case. A text with * or % is matched against the whole name, any other text against part of it. */
     static Predicate<String> matcher(String text) {
         if (!text.contains("*") && !text.contains("%")) {
             String lower = text.toLowerCase(Locale.ROOT);
@@ -241,7 +241,7 @@ final class Metadata {
         return page(list, offset);
     }
 
-    /** 名前を引用符で囲むために、実際の名前を探す。 */
+    /** Finds the actual name so that it can be quoted. */
     private Map<String, Object> locate(String database, String schema, String table) throws SQLException, Failure {
         Map<String, Object> found = find(database, schema, null, table);
         String quote = d.getIdentifierQuoteString();
@@ -251,7 +251,7 @@ final class Metadata {
         return found;
     }
 
-    /** 表を1つに決める。大文字と小文字の違いだけなら見つける。 */
+    /** Narrows the name down to one table. Finds it even if the case differs. */
     private Map<String, Object> find(String database, String schema, String kind, String name) throws SQLException, Failure {
         String[] types = kind == null ? null : tableTypes(kind.strip().toUpperCase(Locale.ROOT));
         List<Map<String, Object>> exact = new ArrayList<>(), similar = new ArrayList<>();
@@ -279,16 +279,16 @@ final class Metadata {
                     .filter(m -> !"FUNCTION".equals(m.get("kind")) && !"PROCEDURE".equals(m.get("kind"))).toList());
         List<Map<String, Object>> hits = exact.isEmpty() ? similar : exact;
         if (hits.size() > 1) {
-            // どのスキーマか分からなければ、今のスキーマを選ぶ。
+            // If the schema is not given, choose the current one.
             String catalog = c.getCatalog(), current = profile.usesCatalogOnly() ? null : c.getSchema();
             List<Map<String, Object>> here = hits.stream().filter(m -> profile.usesCatalogOnly()
                     ? String.valueOf(m.get("databaseName")).equals(catalog) : String.valueOf(m.get("schemaName")).equals(current)).toList();
             if (here.size() == 1) hits = here;
         }
-        if (hits.isEmpty()) throw new Failure("SQL_ERROR", "見つかりません: " + name + "。search_database_objects で探してください");
+        if (hits.isEmpty()) throw new Failure("SQL_ERROR", "Not found: " + name + ". Look for it with search_database_objects");
         if (hits.size() > 1)
-            throw new Failure("SQL_ERROR", "同じ名前が複数あります。databaseName と schemaName を指定してください: "
-                    + String.join("、", hits.stream().limit(5).map(m -> m.get("databaseName") + "." + m.get("schemaName") + "." + m.get("name")).toList()));
+            throw new Failure("SQL_ERROR", "Several objects have this name. Specify databaseName and schemaName: "
+                    + String.join(", ", hits.stream().limit(5).map(m -> m.get("databaseName") + "." + m.get("schemaName") + "." + m.get("name")).toList()));
         return new LinkedHashMap<>(hits.getFirst());
     }
 
@@ -321,7 +321,7 @@ final class Metadata {
         List<Map<String, Object>> list = new ArrayList<>();
         try (ResultSet r = d.getColumns(cat, pattern(sch), pattern(table), "%")) {
             while (r.next()) {
-                // ドライバによっては、列を順に1回しか読めない。JDBCの仕様の並びで読む。
+                // Some drivers allow each column to be read only once and in order. Read them in the order of the JDBC specification.
                 String columnName = r.getString("COLUMN_NAME"), type = r.getString("TYPE_NAME");
                 int size = r.getInt("COLUMN_SIZE"), digits = r.getInt("DECIMAL_DIGITS");
                 int nullable = r.getInt("NULLABLE");
@@ -351,7 +351,7 @@ final class Metadata {
         return new ArrayList<>(keys.values());
     }
 
-    /** mine はこの表の側、other は相手の表の側。 */
+    /** mine is the side of this table, other the side of the other table. */
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> keys(ResultSet rs, String mine, String other) throws SQLException {
         Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
@@ -365,7 +365,7 @@ final class Metadata {
                 String name = rs.getString("FK_NAME");
                 if (name == null && seq == 1) unnamed++;
                 String key = cat + "\0" + sch + "\0" + table + "\0" + (name == null ? unnamed : name);
-                // MySQLのドライバは、相手の表に一意な索引が複数あると同じ行を重ねて返す。
+                // The MySQL driver repeats a row when the other table has several unique indexes.
                 if (!seen.add(key + "\0" + seq + "\0" + from + "\0" + to)) continue;
                 Map<String, Object> m = byName.computeIfAbsent(key, k -> {
                     Map<String, Object> n = new LinkedHashMap<>();
@@ -385,7 +385,7 @@ final class Metadata {
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> indexes(String cat, String sch, String table) throws SQLException {
         Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
-        // approximate = true にして、統計の計算し直しなどの重い処理を避ける。
+        // approximate = true avoids heavy work such as recalculating statistics.
         try (ResultSet r = d.getIndexInfo(cat, sch, table, false, true)) {
             while (r.next()) {
                 boolean nonUnique = r.getBoolean("NON_UNIQUE");
@@ -411,7 +411,7 @@ final class Metadata {
         List<Map<String, Object>> hits = objects(database, schema, own, n -> n.equalsIgnoreCase(name), true);
         if (hits.isEmpty()) hits = objects(database, schema, own, n -> true, true).stream()
                 .filter(m -> name.equals(m.get("specificName"))).toList();
-        if (hits.isEmpty()) throw new Failure("SQL_ERROR", "見つかりません: " + name + "。search_database_objects で探してください");
+        if (hits.isEmpty()) throw new Failure("SQL_ERROR", "Not found: " + name + ". Look for it with search_database_objects");
         List<Map<String, Object>> list = new ArrayList<>();
         for (Map<String, Object> hit : hits.subList(0, Math.min(hits.size(), 20))) {
             Map<String, Object> m = new LinkedHashMap<>(hit);
@@ -439,7 +439,7 @@ final class Metadata {
                 String type = r.getString("TYPE_NAME");
                 String found = r.getString("SPECIFIC_NAME");
                 if (found != null && !found.equals(specific)) continue;
-                // 向きを表す番号は、関数とプロシージャで違う。
+                // The numbers for the direction differ between functions and procedures.
                 String direction = switch (mode) {
                     case 1 -> "in";
                     case 2 -> "inout";
@@ -467,7 +467,7 @@ final class Metadata {
         return list;
     }
 
-    /** JDBCが名前の型紙として読む欄に、名前をそのまま渡す。 */
+    /** Escapes a name for the arguments that JDBC reads as a name pattern. */
     private String pattern(String name) throws SQLException {
         if (name == null) return null;
         String escape = d.getSearchStringEscape();

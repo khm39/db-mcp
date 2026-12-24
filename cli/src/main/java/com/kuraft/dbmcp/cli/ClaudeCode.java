@@ -15,9 +15,9 @@ import java.util.function.Consumer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.MissingNode;
 
-/** Claude Code。登録のほかに、権限のルールと、会話の番号を知らせるフックを設定する。 */
+/** Claude Code. Besides the registration, sets up permission rules and the hooks that report the ID of the conversation. */
 final class ClaudeCode implements App {
-    /** 組織が配る設定。ほかのどの設定よりも優先される。 */
+    /** The settings that an organization distributes. They take priority over all others. */
     private static final Path MANAGED = Path.of(Program.WINDOWS ? "C:\\Program Files\\ClaudeCode\\managed-settings.json"
             : System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("mac") ? "/Library/Application Support/ClaudeCode/managed-settings.json"
             : "/etc/claude-code/managed-settings.json");
@@ -25,9 +25,9 @@ final class ClaudeCode implements App {
     private final Home home;
     private final Program program;
     private final Path settings;
-    /** 登録が書かれるファイル。読むだけで、書くのは claude コマンドに任せる。 */
+    /** The file that holds the registration. DB MCP only reads it, and leaves the writing to the claude command. */
     private final Path registrations;
-    /** 権限のルールで ~/.db-mcp を表す書き方。 */
+    /** How the permission rules refer to ~/.db-mcp. */
     private final String homeRule;
 
     ClaudeCode(Home home, Program program, Map<String, String> env, Path userHome) {
@@ -50,15 +50,15 @@ final class ClaudeCode implements App {
         return program.registration(new JsonFile(registrations).root);
     }
 
-    @Override public Plan install() throws IOException, UnusableException { return plan(registration() == Registration.MISSING ? registerCommand() : null, "登録する: ", ClaudeSettings::add); }
+    @Override public Plan install() throws IOException, UnusableException { return plan(registration() == Registration.MISSING ? registerCommand() : null, "Register: ", ClaudeSettings::add); }
 
     @Override public Plan remove() throws IOException, UnusableException {
-        return plan(registration() == Registration.OK ? claude("mcp", "remove", "--scope", "user", Program.NAME) : null, "登録を外す: ", ClaudeSettings::remove);
+        return plan(registration() == Registration.OK ? claude("mcp", "remove", "--scope", "user", Program.NAME) : null, "Unregister: ", ClaudeSettings::remove);
     }
 
     private interface Edit { void apply(ClaudeSettings s) throws UnusableException; }
 
-    /** command は claude コマンドで、要らなければ null。 */
+    /** command is a claude command, or null if none is needed. */
     private Plan plan(List<String> command, String label, Edit edit) throws IOException, UnusableException {
         JsonFile file = new JsonFile(settings);
         ClaudeSettings s = new ClaudeSettings(file.root, homeRule);
@@ -70,28 +70,28 @@ final class ClaudeCode implements App {
         List<String> steps = new ArrayList<>();
         if (command != null) steps.add(label + String.join(" ", command));
         if (!s.changes.isEmpty()) {
-            steps.add(home.display(settings) + " を変える（控えを同じフォルダに取ります）:");
+            steps.add("Change " + home.display(settings) + " (keeps a copy in the same folder):");
             s.changes.forEach(c -> steps.add("  " + c));
         }
         return new Plan(steps, out -> {
             if (!s.changes.isEmpty()) file.save(out);
-            if (command != null && !run(command)) out.accept("! claude コマンドを実行できませんでした。次のコマンドを自分で打ってください:\n  " + String.join(" ", command));
+            if (command != null && !run(command)) out.accept("! The claude command could not be run. Type this command yourself:\n  " + String.join(" ", command));
         });
     }
 
     @Override public List<String> advice() throws IOException {
         List<String> r = new ArrayList<>();
-        // フックが止められていると、「このセッション中は許可」を使えない。
-        String effect = "。「このセッション中は許可」は選べず、毎回の確認になります";
+        // If hooks are turned off, "Allow for this session" cannot be used.
+        String effect = ". \"Allow for this session\" is not offered, and DB MCP asks every time";
         JsonNode managed = parsed(MANAGED), user = parsed(settings);
-        if (user.path("disableAllHooks").asBoolean(false)) r.add("! Claude Codeのフックが、disableAllHooks で止められています" + effect);
+        if (user.path("disableAllHooks").asBoolean(false)) r.add("! Claude Code's hooks are turned off by disableAllHooks" + effect);
         if (managed.path("disableAllHooks").asBoolean(false) || managed.path("allowManagedHooksOnly").asBoolean(false))
-            r.add("! 組織の設定（" + MANAGED + "）で、フックが止められています" + effect);
+            r.add("! Hooks are turned off by your organization's settings (" + MANAGED + ")" + effect);
         r.addAll(Sandbox.advice(List.of(managed, user), home.display(settings)));
         return r;
     }
 
-    /** ファイルがないか読めなければ、何も書いていないものとして扱う。 */
+    /** If the file does not exist or cannot be read, treats it as empty. */
     private static JsonNode parsed(Path file) throws IOException {
         try {
             return Files.isReadable(file) ? new JsonFile(file).root : MissingNode.getInstance();

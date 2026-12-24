@@ -1,7 +1,7 @@
 package com.kuraft.dbmcp.core.config;
 
 public enum Environment {
-    DEVELOPMENT("開発"), STAGING("検証"), PRODUCTION("本番");
+    DEVELOPMENT("development"), STAGING("staging"), PRODUCTION("production");
 
     public final String label;
 
@@ -9,6 +9,6 @@ public enum Environment {
 
     public String key() { return name().toLowerCase(java.util.Locale.ROOT); }
 
-    /** 引数で使う名前。 */
+    /** The name used in arguments. */
     @Override public String toString() { return key(); }
 }

@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** db-mcp connection add と driver。ドライバのダウンロードから、使えるようになるまで。 */
+/** db-mcp connection add and driver, from downloading a driver until the connection is ready to use. */
 class ConnectionAddE2eTest {
     @TempDir Path dir;
     UserHome home;
@@ -21,39 +21,39 @@ class ConnectionAddE2eTest {
 
     private Tty add(String name, String driver) throws Exception {
         Tty t = home.dbmcp("connection", "add");
-        t.answer("名前（.*: ", name);
-        t.answer("番号: ", "1");
-        t.expect("ドライバ\n");
+        t.answer("Name \\(.*: ", name);
+        t.answer("Number: ", "1");
+        t.expect("Driver\n");
         t.choose(driver);
         return t;
     }
 
-    /** URLとアカウントを答え、権限は「読み取りだけ」にする。 */
+    /** Answers with the URL and account, and chooses "Read only" for the permissions. */
     private static void account(Tty t, String url, String user, String password) throws Exception {
-        t.answer("接続URL（.*: ", url);
-        t.answer("ユーザー名（.*: ", user);
-        t.answer("番号 \\[1\\]: ", "");
-        t.answer("番号 \\[1\\]: ", "");
-        t.answer("この接続先を登録しますか.*: ", "y");
-        t.answer("画面には出ません）: ", password);
+        t.answer("Connection URL \\(.*: ", url);
+        t.answer("user name \\(.*: ", user);
+        t.answer("Number \\[1\\]: ", "");
+        t.answer("Number \\[1\\]: ", "");
+        t.answer("Register this connection\\?.*: ", "y");
+        t.answer("not shown on the screen\\): ", password);
     }
 
     private void installH2() throws Exception {
         try (Tty t = home.dbmcp("driver", "install", "h2")) {
-            t.answer("ダウンロードして登録しますか.*: ", "y");
+            t.answer("download and register it\\?.*: ", "y");
             t.finish(0);
         }
     }
 
     @Test void postgres() throws Exception {
         String url = TestDb.PG.url();
-        try (Tty t = add("dev-pg", "PostgreSQL（ダウンロードする）")) {
-            t.answer("ダウンロードして登録しますか.*: ", "y");
-            t.answer("接続URL（.*: ", url + "?user=ro&password=x");
-            t.expect("パスワードらしい項目");
+        try (Tty t = add("dev-pg", "PostgreSQL \\(will be downloaded\\)")) {
+            t.answer("download and register it\\?.*: ", "y");
+            t.answer("Connection URL \\(.*: ", url + "?user=ro&password=x");
+            t.expect("looks like a password\\. Remove it from the URL");
             account(t, url, "ro", "ro-secret-pw");
-            t.expect("使えるようになりました");
-            assertFalse(t.finish(0).contains("ro-secret-pw"), "パスワードを画面に出さない");
+            t.expect("The connection is ready to use");
+            assertFalse(t.finish(0).contains("ro-secret-pw"), "the password is not shown on the screen");
         }
         assertTrue(home.withoutTerminal("connection", "list").out().contains("dev-pg"));
     }
@@ -61,24 +61,24 @@ class ConnectionAddE2eTest {
     @Test void sqlite() throws Exception {
         Path db = dir.resolve("日本 語/app.db"), notDb = dir.resolve("not-a-db.db"), nothing = dir.resolve("nothing.db");
         UserHome.sqliteOrders(db);
-        Files.writeString(notDb, "これはDBではない");
+        Files.writeString(notDb, "This is not a database");
         byte[] before = Files.readAllBytes(db);
-        try (Tty t = add("dev-sqlite", "SQLite（ダウンロードする）")) {
-            t.answer("ダウンロードして登録しますか.*: ", "y");
-            t.answer("DBのファイルの場所.*: ", nothing.toString());
-            t.expect("ファイルがありません");
-            t.answer("DBのファイルの場所.*: ", notDb.toString());
-            t.expect("SQLiteのDBではないか");
-            t.answer("DBのファイルの場所.*: ", db.toString());
-            t.answer("番号 \\[1\\]: ", "2"); // アカウントは尋ねず、権限のひな型だけ
-            t.answer("この接続先を登録しますか.*: ", "y");
-            t.expect("データの変更は、件数が合わなければ取り消せます");
-            t.expect("書き込めないことを確かめました");
-            t.expect("使えるようになりました");
+        try (Tty t = add("dev-sqlite", "SQLite \\(will be downloaded\\)")) {
+            t.answer("download and register it\\?.*: ", "y");
+            t.answer("Location of the database file.*: ", nothing.toString());
+            t.expect("The file does not exist");
+            t.answer("Location of the database file.*: ", notDb.toString());
+            t.expect("This is not a SQLite database");
+            t.answer("Location of the database file.*: ", db.toString());
+            t.answer("Number \\[1\\]: ", "2"); // Asks only for the permissions, not for an account
+            t.answer("Register this connection\\?.*: ", "y");
+            t.expect("Data changes can be rolled back if the row count does not match");
+            t.expect("Verified that it cannot write");
+            t.expect("The connection is ready to use");
             t.finish(0);
         }
         assertFalse(Files.exists(nothing));
-        assertArrayEquals(before, Files.readAllBytes(db), "登録しただけでは、ファイルは変わらない");
+        assertArrayEquals(before, Files.readAllBytes(db), "registering alone does not change the file");
     }
 
     @Test void h2FileWithReaderAndAdministrator() throws Exception {
@@ -86,40 +86,40 @@ class ConnectionAddE2eTest {
         String url = UserHome.h2(dir.resolve("h2db"));
         Path file = dir.resolve("h2db.mv.db");
         byte[] before = Files.readAllBytes(file);
-        try (Tty t = add("dev-h2", "h2（登録済み）")) {
+        try (Tty t = add("dev-h2", "h2 \\(registered\\)")) {
             account(t, url, "reader", "reader-pw");
-            t.expect("書き込めないことを確かめました");
-            t.expect("使えるようになりました");
+            t.expect("Verified that it cannot write");
+            t.expect("The connection is ready to use");
             t.finish(0);
         }
-        try (Tty t = add("dev-h2sa", "h2（登録済み）")) {
+        try (Tty t = add("dev-h2sa", "h2 \\(registered\\)")) {
             account(t, url, "sa", "admin-pw");
-            t.expect("管理者のアカウントです");
-            t.answer("確認なしで読めるようにしますか.*: ", "n");
-            t.expect("使えるようになりました");
+            t.expect("This is an administrator account");
+            t.answer("Read without confirmation even though .*: ", "n");
+            t.expect("The connection is ready to use");
             t.finish(0);
         }
-        assertArrayEquals(before, Files.readAllBytes(file), "読むだけなら、ファイルは変わらない");
+        assertArrayEquals(before, Files.readAllBytes(file), "reading alone does not change the file");
     }
 
-    /** サーバーを通すH2では、使い捨ての表を作って、書き込めないことを試す。 */
+    /** For H2 through a server, creates a temporary table to test that the account cannot write. */
     @Test void h2ServerWithWriteTest() throws Exception {
         installH2();
         String url = UserHome.h2(dir.resolve("h2server")) + ";AUTO_SERVER=TRUE";
-        try (Tty t = add("dev-h2server", "h2（登録済み）")) {
+        try (Tty t = add("dev-h2server", "h2 \\(registered\\)")) {
             account(t, url, "reader", "reader-pw");
-            t.answer("アカウントも登録しますか.*: ", "y");
-            t.answer("ユーザー名（.*: ", "sa");
-            t.answer("番号 \\[1\\]: ", "");
-            t.answer("画面には出ません）: ", "admin-pw");
-            t.answer("よいですか.*: ", "y");
-            t.expect("使えるようになりました");
+            t.answer("Also register an account that can create tables.*: ", "y");
+            t.answer("user name \\(.*: ", "sa");
+            t.answer("Number \\[1\\]: ", "");
+            t.answer("not shown on the screen\\): ", "admin-pw");
+            t.answer("drop it after the test\\?.*: ", "y");
+            t.expect("The connection is ready to use");
             t.finish(0);
         }
-        try (Tty t = home.dbmcp("connection", "write", "dev-h2server")) { // 試すときに、書き込み用のアカウントも登録した
-            t.expect("登録済みです");
-            t.answer("番号 \\[1\\]: ", "");
-            t.answer("この設定にしますか.*: ", "y");
+        try (Tty t = home.dbmcp("connection", "write", "dev-h2server")) { // The write account was registered for the test
+            t.expect("already registered");
+            t.answer("Number \\[1\\]: ", "");
+            t.answer("Use these settings\\?.*: ", "y");
             t.finish(0);
         }
     }
@@ -130,49 +130,49 @@ class ConnectionAddE2eTest {
         return home.dbmcp(all.toArray(String[]::new));
     }
 
-    /** 値をすべて引数で渡すと、尋ねるのは確認1回とパスワードだけ。 */
+    /** If all values are given as arguments, asks only for one confirmation and the passwords. */
     @Test void everyValueFromArguments() throws Exception {
         try (Tty t = home.dbmcp("driver", "add", TestDb.PG.jarPath().toString(), "--name", "postgresql", "--class", "org.postgresql.Driver")) {
-            t.answer("このjarを登録しますか.*: ", "y");
+            t.answer("Register this jar\\?.*: ", "y");
             t.finish(0);
         }
         String url = TestDb.PG.url();
         String[] accounts = {"--user", "ro", "--secret", "vault", "--no-allow-unverified", "--permissions", "write-carefully", "--write-user", "rw", "--write-secret-command", "echo", "rw-secret-pw"};
         try (Tty t = postgresFromArguments("dev-pg", url, accounts)) {
-            t.expect("読み取り用のアカウント: ro、");
-            t.expect("書き込み用のアカウント: rw、パスワードはコマンドから取り出す: echo rw-secret-pw");
-            t.answer("この接続先を登録しますか.*: ", ""); // 何も打たなければ、登録しない
+            t.expect("Read account: ro, ");
+            t.expect("Write account: rw, password from a command: echo rw-secret-pw");
+            t.answer("Register this connection\\?.*: ", ""); // Typing nothing means not to register
             t.finish(1);
         }
         assertFalse(Files.exists(home.connectionFile("dev-pg")));
         try (Tty t = postgresFromArguments("dev-pg", url, accounts)) {
-            t.answer("この接続先を登録しますか.*: ", "y");
-            t.expect("送り先: " + Pattern.quote(url));
-            t.answer("読み取り用（ro）のパスワード（画面には出ません）: ", "ro-secret-pw");
-            t.expect("書き込み用アカウントで接続できました");
-            t.expect("使えるようになりました");
+            t.answer("Register this connection\\?.*: ", "y");
+            t.expect("The password will be sent to: " + Pattern.quote(url));
+            t.answer("Read account \\(ro\\) password \\(not shown on the screen\\): ", "ro-secret-pw");
+            t.expect("Connected with the write account");
+            t.expect("The connection is ready to use");
             t.finish(0);
         }
         String file = Files.readString(home.connectionFile("dev-pg"));
         assertTrue(file.contains("\nchange = \"ask\"") && file.contains("allow_unverified = false"), file);
     }
 
-    /** 引数の値がおかしいときや食い違うときは、尋ね直さず、何も登録しない。 */
+    /** If an argument is wrong or contradicts another, does not ask again and registers nothing. */
     @Test void wrongArgumentsRegisterNothing() throws Exception {
         home.dbmcp().driver(TestDb.PG, "postgresql");
         home.dbmcp().driver(TestDb.SQLITE, "sqlite");
         String url = TestDb.PG.url();
-        stops("パスワードらしい項目", postgresFromArguments("bad", url + "?password=x"));
-        stops("--file で|--url で", postgresFromArguments("bad", url, "--file", "/tmp/a.db"));
-        stops("書き込み用のアカウントは登録できません", postgresFromArguments("bad", url, "--user", "ro", "--secret", "none", "--permissions", "read-only", "--write-user", "rw"));
-        stops("read-only だけ", home.dbmcp("connection", "add", "bad", "--environment", "production", "--permissions", "write-freely"));
-        stops("driver add <jar> で登録", home.dbmcp("connection", "add", "bad", "--environment", "development", "--driver", "oracle"));
-        stops("--file だけで", home.dbmcp("connection", "add", "bad", "--environment", "development", "--driver", "sqlite", "--user", "x"));
-        stops("jarの中にありません", home.dbmcp("driver", "add", TestDb.MY.jarPath().toString(), "--name", "mysql", "--class", "com.example.Driver"));
-        stops("クラス名の形が違います", home.dbmcp("driver", "add", TestDb.MY.jarPath().toString(), "--name", "mysql", "--class", "com/mysql/cj/jdbc/Driver"));
-        stops("コマンドが空です", postgresFromArguments("bad", url, "--user", "ro", "--secret-command", ""));
-        // まだないドライバは、ほかの引数の間違いを知らせるまでダウンロードしない。
-        stops("--file はSQLite用", home.dbmcp("connection", "add", "bad", "--environment", "development", "--driver", "h2", "--file", "/tmp/a.db"));
+        stops("looks like a password", postgresFromArguments("bad", url + "?password=x"));
+        stops("give the connection with --url", postgresFromArguments("bad", url, "--file", "/tmp/a.db"));
+        stops("A write account cannot be registered", postgresFromArguments("bad", url, "--user", "ro", "--secret", "none", "--permissions", "read-only", "--write-user", "rw"));
+        stops("can only be read-only", home.dbmcp("connection", "add", "bad", "--environment", "production", "--permissions", "write-freely"));
+        stops("Register it first with db-mcp driver add <jar>", home.dbmcp("connection", "add", "bad", "--environment", "development", "--driver", "oracle"));
+        stops("give only --file", home.dbmcp("connection", "add", "bad", "--environment", "development", "--driver", "sqlite", "--user", "x"));
+        stops("is not in the jar", home.dbmcp("driver", "add", TestDb.MY.jarPath().toString(), "--name", "mysql", "--class", "com.example.Driver"));
+        stops("not a valid class name", home.dbmcp("driver", "add", TestDb.MY.jarPath().toString(), "--name", "mysql", "--class", "com/mysql/cj/jdbc/Driver"));
+        stops("the command for the password is empty", postgresFromArguments("bad", url, "--user", "ro", "--secret-command", ""));
+        // A driver that is not there yet is not downloaded before mistakes in the other arguments are reported.
+        stops("--file is for SQLite", home.dbmcp("connection", "add", "bad", "--environment", "development", "--driver", "h2", "--file", "/tmp/a.db"));
         assertFalse(Files.exists(home.connectionFile("bad")));
         assertFalse(Files.exists(home.dbmcp().home.driverConfig("mysql")));
         assertFalse(Files.exists(home.dbmcp().home.driverConfig("h2")));
@@ -185,17 +185,17 @@ class ConnectionAddE2eTest {
         }
     }
 
-    /** 一覧にないDBは、手元のjarを登録して使う。 */
+    /** For a database that is not in the list, registers a local jar and uses it. */
     @Test void otherDatabaseFromLocalJar() throws Exception {
         try (Tty t = home.dbmcp("driver", "add", TestDb.MY.jarPath().toString())) {
-            t.answer("ドライバの名前.*: ", "mysql");
-            t.answer("このjarを登録しますか.*: ", "y");
-            t.expect("動くことを保証していません");
+            t.answer("Name for the driver.*: ", "mysql");
+            t.answer("Register this jar\\?.*: ", "y");
+            t.expect("not guaranteed to work");
             t.finish(0);
         }
-        try (Tty t = add("dev-my", "mysql（登録済み）")) {
+        try (Tty t = add("dev-my", "mysql \\(registered\\)")) {
             account(t, TestDb.MY.url(), "ro", "ro-secret-pw");
-            t.expect("使えるようになりました");
+            t.expect("The connection is ready to use");
             t.finish(0);
         }
     }

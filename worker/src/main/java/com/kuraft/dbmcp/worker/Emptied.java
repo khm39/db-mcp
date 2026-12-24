@@ -8,14 +8,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/** TRUNCATEとDROPで中身が消える表と、その行数の合計。rows は、数えられなければ null。 */
+/** The tables that TRUNCATE or DROP empties, and their total number of rows. rows is null if they could not be counted. */
 record Emptied(List<String> tables, Long rows) {
     static final Emptied UNKNOWN = new Emptied(null, null);
 
-    /** from は、FROM句に書く形の名前。この接続では数えられない表なら null。 */
+    /** from is the name as written in a FROM clause, or null if this connection cannot count the table. */
     record Table(String name, String from) {}
 
-    /** 表の数や大きさによっては、時間がかかる。 */
+    /** This can take time, depending on the number and size of the tables. */
     static Emptied count(Session session, Connection c, List<Table> tables) throws SQLException, Failure {
         List<String> names = tables.stream().map(Table::name).toList();
         if (tables.stream().anyMatch(t -> t.from == null)) return new Emptied(names, null);
@@ -30,7 +30,7 @@ record Emptied(List<String> tables, Long rows) {
         return new Emptied(names, rows);
     }
 
-    /** SQLに書いてある名前だけを頼りに数える。実行してみることができない製品で使う。names は、名前が分からなければ null。 */
+    /** Counts by the names written in the SQL alone, for products where the change cannot be tried first. names is null if the names are not known. */
     static Emptied countNamed(Session session, Connection c, List<?> names) throws SQLException, Failure {
         if (names == null) return UNKNOWN;
         List<Table> found = new ArrayList<>();
@@ -40,7 +40,7 @@ record Emptied(List<String> tables, Long rows) {
                 found.add(new Table(name.toString(), name.toString()));
             } catch (SQLException e) {
                 session.checkCancelled();
-                // 表がなければ、消える行もない。ないことは、実行したときにDBが知らせる。
+                // If the table does not exist, there are no rows to lose. The database reports that when the change runs.
                 if (e.getSQLState() != null && Set.of("42S02", "42S03", "42S04").contains(e.getSQLState())) continue;
                 found.add(new Table(name.toString(), null));
             }

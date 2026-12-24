@@ -3,7 +3,7 @@ package com.kuraft.dbmcp.worker;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 本体へ返す失敗。code は設計書のエラーの表と同じ。 */
+/** A failure returned to DB MCP. The codes are those in the error table of the design document. */
 final class Failure extends Exception {
     final String code;
     final String sqlState;

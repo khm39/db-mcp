@@ -19,7 +19,7 @@ testing {
                 implementation(libs.jsqlparser)
             }
         }
-        // 本物のDBとドライバ用プロセスを動かす試験。Dockerが要る
+        // Tests that run real databases and the driver process. They need Docker
         register<JvmTestSuite>("integrationTest") {
             dependencies {
                 implementation(project())
@@ -29,7 +29,7 @@ testing {
             targets.configureEach {
                 testTask {
                     shouldRunAfter(tasks.test)
-                    // クラスごとにプロセスもコンテナも分かれるので、同時に流しても混ざらない
+                    // Each class has its own processes and containers, so running them at the same time does not mix them up
                     maxParallelForks = 3
                     forkEvery = 1
                     jvmArgumentProviders.add(JarsProperty("db-mcp.test.workerJar", files(configurations.workerJarFile)))

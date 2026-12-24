@@ -1,6 +1,6 @@
 package com.kuraft.dbmcp.core.config;
 
-/** 結果の大きさと時間の上限。 */
+/** The limits for the size of results and for time. */
 public record Limits(int maxRows, int maxChangedRows, int maxResultChars, int maxValueChars, int timeoutSeconds) {
     public static final Limits DEFAULT = new Limits(100, 1000, 20_000, 500, 30);
     public static final int MAX_ROWS = 1000;

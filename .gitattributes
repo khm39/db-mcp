@@ -1,4 +1,4 @@
-# どのOSでcloneしても、起動スクリプトの改行を変えない
+# Keep the line endings of the start scripts the same on every OS
 /gradlew text eol=lf
 *.bat text eol=crlf
 

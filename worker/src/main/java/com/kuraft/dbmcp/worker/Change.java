@@ -14,11 +14,11 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 変更を1文だけ実行し、件数を確かめてから確定する。見込みや上限に合わなければ取り消す。
- * 取り消せない変更（reversible が false）は、先に数えられる件数だけを確かめて、そのまま実行する。
+ * Runs a single change, checks the row counts and then commits it. Rolls back if they do not match the expected count or exceed the limit.
+ * For a change that cannot be rolled back (reversible is false), checks only the counts that can be taken beforehand, then runs it.
  */
 final class Change {
-    /** データの変更をどこまで取り消せるか。null は、製品からは分からないこと。 */
+    /** How much of a change can be rolled back. Null means that the product alone does not tell. */
     record Reversible(Boolean data, Boolean truncate, Boolean schema) {
         Map<String, Object> toMessage() {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -43,9 +43,9 @@ final class Change {
     private final Map<String, Object> request;
     private final boolean reversible;
     private final boolean commit;
-    /** data、truncate、schema のどれか。DBが件数を返すのは data だけ。 */
+    /** One of data, truncate and schema. The database returns a row count only for data. */
     private final String kind;
-    /** 同じSQLを繰り返すときのパラメータの組。1つもなければ、空の1組。 */
+    /** The sets of parameters when the same SQL is repeated. If there are none, a single empty set. */
     private final List<?> sets;
 
     private long changed;
@@ -55,7 +55,7 @@ final class Change {
     private Map<String, Object> returned;
     private Map<String, Object> keys;
     private String keysProblem;
-    /** 変わる行を先に読んで分かったこと。そのまま答えに入れる。 */
+    /** What was learned by reading the affected rows first. Goes into the reply as it is. */
     private final Map<String, Object> matched = new LinkedHashMap<>();
 
     Change(Session session, Profile profile, Connection c, Map<String, Object> request) {
@@ -81,7 +81,7 @@ final class Change {
     private Map<String, Object> runReversible() throws SQLException, Failure {
         Set<String> trial = null;
         if (flag("empties")) {
-            // 何が消えるかはDBに聞く。一度実行して、消えた表の印を取り、元に戻してから数える。
+            // The database is asked what would be emptied: run once, mark the emptied tables, roll back, then count.
             execute(false);
             trial = profile.emptiedMark(c, kind);
             restart();
@@ -93,15 +93,15 @@ final class Change {
         try {
             execute(flag("generatedKeys"));
         } catch (SQLException e) {
-            // 自動で付いた番号を取るには、表を読む権限も要る製品がある。番号をあきらめて、初めからやり直す。
+            // Some products need permission to read the table as well to return generated keys. Give up on the keys and start again.
             if (!flag("generatedKeys") || !"42501".equals(e.getSQLState())) throw e;
             restart();
             before = touched();
-            keysProblem = "書き込み用アカウントでこの表を読めないので、自動で付いた番号を取れませんでした";
+            keysProblem = "The generated keys could not be retrieved because the write account cannot read this table";
             execute(false);
         }
         if (trial != null && !trial.equals(profile.emptiedMark(c, kind)))
-            throw new Failure("SQL_ERROR", "消える表が、数えている間に変わったので、取り消しました。もう一度実行してください");
+            throw new Failure("SQL_ERROR", "The tables to be emptied changed while their rows were being counted, so the change was rolled back. Run it again");
         profile.checkConstraints(c);
         long after = touched();
         others = before < 0 || after < 0 ? null : Math.max(0, after - before - changed);
@@ -126,16 +126,16 @@ final class Change {
         return reply(true, null);
     }
 
-    /** 確定してはいけない理由。なければ null。取り消せない変更では、実行の前に分かることだけを調べる。 */
+    /** Why the change must not be committed, or null. For a change that cannot be rolled back, checks only what is known before running it. */
     private String reasonToStop() {
         Long expected = limit("expectedRows"), max = limit("maxChangedRows");
         Long approvedOthers = limit("approvedOtherRows"), approvedEmptied = limit("approvedEmptiedRows");
         if (reversible && kind.equals("data") && expected != null && expected != changed) return "expected";
         if (emptied != null && emptied.rows() == null) {
-            if (approvedEmptied != null) return "approved"; // 人が見た行数があるのに、数えられなくなった
+            if (approvedEmptied != null) return "approved"; // A person saw a row count, but the rows can no longer be counted
             return commit && !flag("unknownIsApproved") ? "unknown" : null;
         }
-        // CREATE TABLE AS でも件数を返すDBがあるが、もとからある行が変わるわけではない。
+        // Some databases return a count for CREATE TABLE AS as well, but no existing rows change.
         long all = (kind.equals("data") ? changed : 0) + (others == null ? 0 : others) + (emptied == null ? 0 : emptied.rows());
         if (max != null && all > max) return "limit";
         if (approvedOthers != null && others != null && !approvedOthers.equals(others)) return "approved";
@@ -161,14 +161,14 @@ final class Change {
         return r;
     }
 
-    // ---- 実行の前と後 ----
+    // ---- Before and after running ----
 
     private void begin() throws SQLException, Failure {
         c.setAutoCommit(!reversible);
         profile.beginWrite(c);
-        // 許可を決めた後で表の作りが変わっていれば、取り消せるつもりで実行してしまう。
+        // If a table's definition changed after the permission was decided, this would run a change that only seems to be reversible.
         if (reversible && Boolean.FALSE.equals(profile.reversible(c).of(kind)))
-            throw new Failure("PREVIEW_UNAVAILABLE", "この変更は、取り消せると確かめられません");
+            throw new Failure("PREVIEW_UNAVAILABLE", "DB MCP cannot confirm that this change can be rolled back");
     }
 
     private void restart() throws SQLException, Failure {
@@ -183,7 +183,7 @@ final class Change {
         MatchedRows rows = new MatchedRows(session, profile, c, m);
         if (request.get("sampleRows") instanceof Integer n && n > 0)
             matched.put("sample", rows.sample(sets, n, (Integer) request.get("maxBytes"), (Integer) request.get("maxValueChars")));
-        // 上限を超える分は、どうせ確定しないので読まない。
+        // Anything over the limit will not be committed anyway, so it is not read.
         if (request.get("valuesFile") instanceof String file) matched.putAll(rows.save(sets, (Integer) request.get("maxChangedRows"), Path.of(file)));
     }
 
@@ -192,7 +192,7 @@ final class Change {
         try {
             c.commit();
         } catch (SQLException e) {
-            // 接続が生きていれば、DBが確定を断ったと分かる。切れていれば、確定の前か後かは分からない。
+            // If the connection is still alive, the database refused the commit. If it is gone, there is no telling whether that was before or after the commit.
             boolean alive;
             try {
                 alive = c.isValid(2);
@@ -201,11 +201,11 @@ final class Change {
             }
             if (alive) throw e;
             Failure f = session.sqlFailure(e);
-            throw new Failure("OUTCOME_UNKNOWN", "確定の途中で接続が切れました: " + f.getMessage(), f.sqlState, f.vendorCode);
+            throw new Failure("OUTCOME_UNKNOWN", "The connection was lost during the commit: " + f.getMessage(), f.sqlState, f.vendorCode);
         }
     }
 
-    // ---- 1文の実行 ----
+    // ---- Running a single statement ----
 
     private void execute(boolean wantsKeys) throws SQLException, Failure {
         changed = 0;
@@ -222,9 +222,9 @@ final class Change {
                 } catch (SQLException e) {
                     if (sets.size() == 1) throw e;
                     Failure f = session.sqlFailure(e);
-                    throw new Failure(f.code, "パラメータの" + (i + 1) + "組目で失敗しました。" + f.getMessage(), f.sqlState, f.vendorCode);
+                    throw new Failure(f.code, "Parameter set " + (i + 1) + " failed. " + f.getMessage(), f.sqlState, f.vendorCode);
                 } catch (Failure e) {
-                    throw sets.size() == 1 ? e : new Failure(e.code, "パラメータの" + (i + 1) + "組目: " + e.getMessage(), e.sqlState, e.vendorCode);
+                    throw sets.size() == 1 ? e : new Failure(e.code, "Parameter set " + (i + 1) + ": " + e.getMessage(), e.sqlState, e.vendorCode);
                 }
             }
         }
@@ -234,8 +234,8 @@ final class Change {
         Values.bind(s, parameters, profile.typedByValue());
         long n;
         if (s.execute()) {
-            // RETURNING の行。DBが変えた行と、同じ数だけ返る。
-            if (!flag("returning") && reversible) throw new Failure("SQL_ERROR", "行を返すSQLとは判定していなかったので、取り消しました");
+            // The rows of RETURNING. There is one for each row that the database changed.
+            if (!flag("returning") && reversible) throw new Failure("SQL_ERROR", "The change was rolled back because it returned rows, which DB MCP did not expect from this SQL");
             try (ResultSet rs = s.getResultSet()) {
                 n = readReturned(rs);
             }
@@ -252,7 +252,7 @@ final class Change {
         Map<String, Object> part = Values.read(rs, Math.max(0, room), (Integer) request.get("maxBytes"), (Integer) request.get("maxValueChars"), profile.typedByValue());
         long n = ((List<?>) part.get("rows")).size();
         if (part.get("truncatedBy") != null) {
-            n++; // 打ち切りを決めた行も、もう読んでいる
+            n++; // The row that ended the reading has already been read as well
             while (rs.next()) n++;
         }
         returned = Values.merge(returned, part);
@@ -264,10 +264,10 @@ final class Change {
         try {
             part = profile.generatedKeys(c, s, n);
         } catch (SQLException e) {
-            // 番号が取れないだけで、変更は済んでいる。ただし、トランザクションが壊れた製品では、この後の確定が失敗する。
+            // Only the keys are missing. The change itself is done. In products where the transaction is now broken, the later commit fails.
             part = null;
         }
-        if (part == null) keysProblem = "このドライバからは、自動で付いた番号を取れませんでした";
+        if (part == null) keysProblem = "This driver could not return the generated keys";
         else keys = Values.merge(keys, part);
     }
 

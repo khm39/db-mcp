@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** config/drivers/<名前>.toml */
+/** config/drivers/NAME.toml */
 public record DriverConfig(String name, String driverClass, String profile, String source, String verifiedBy, List<Jar> jars) {
     public record Jar(String file, String sha256) {}
 
@@ -18,17 +18,17 @@ public record DriverConfig(String name, String driverClass, String profile, Stri
         Toml t = Toml.read(file, problems);
         if (!problems.isEmpty()) return null;
         t.allow("name", "class", "profile", "source", "verified_by", "jars");
-        if (!t.required("name").equals(name)) problems.add("name がファイル名と違います");
+        if (!t.required("name").equals(name)) problems.add("name differs from the file name");
         String profile = t.text("profile", "generic");
-        if (!PROFILES.contains(profile)) problems.add("profile に使える値は postgresql、sqlite、h2、mysql、generic です");
+        if (!PROFILES.contains(profile)) problems.add("profile must be postgresql, sqlite, h2, mysql or generic");
         String verified = t.text("verified_by", "none");
-        if (!Set.of("builtin", "repository", "none").contains(verified)) problems.add("verified_by に使える値は builtin、repository、none です");
+        if (!Set.of("builtin", "repository", "none").contains(verified)) problems.add("verified_by must be builtin, repository or none");
         List<Jar> jars = new ArrayList<>();
         for (Toml j : t.tables("jars")) {
             j.allow("file", "sha256");
             Jar jar = new Jar(j.required("file"), j.required("sha256"));
-            if (!jar.file.matches("[^/\\\\:]+\\.jar")) problems.add("jars.file にはjarのファイル名だけを書いてください");
-            if (!jar.sha256.matches("[0-9a-f]{64}")) problems.add("jars.sha256 の形が違います");
+            if (!jar.file.matches("[^/\\\\:]+\\.jar")) problems.add("jars.file must be only the file name of a jar");
+            if (!jar.sha256.matches("[0-9a-f]{64}")) problems.add("jars.sha256 does not have the right form");
             jars.add(jar);
         }
         return new DriverConfig(name, t.required("class"), profile, t.text("source", ""), verified, List.copyOf(jars));

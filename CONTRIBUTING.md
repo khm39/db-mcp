@@ -32,7 +32,7 @@ GitHub Actions runs the tests on every pull request. On your first one, it may w
 
 ## Language
 
-Write documentation and pull request descriptions in English. DB MCP's messages and the comments in the code are in Japanese. If you do not write Japanese, write them in English and mention it in the pull request.
+Write everything in English: DB MCP's messages, the comments in the code, commit messages, documentation and pull request descriptions.
 
 ## License
 

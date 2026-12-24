@@ -44,7 +44,7 @@ class WorkerProcessTest {
     @ParameterizedTest
     @EnumSource(names = {"PG", "MY"})
     void readsAndRefusesWrites(TestDb db) throws Exception {
-        try (WorkerProcess w = db.start("rw")) { // 書けるアカウントでも、読み取り専用のトランザクションが止める
+        try (WorkerProcess w = db.start("rw")) { // Even for an account that can write, the read-only transaction stops it
             assertEquals("[[1, customer 1]]", rows(w.call(query("SELECT id, name FROM customers WHERE id = ?", 1), T)).toString());
             Map<String, Object> many = w.call(query("SELECT id FROM orders"), T);
             assertEquals(1000, rows(many).size());
@@ -53,7 +53,7 @@ class WorkerProcessTest {
                     "CREATE TABLE z (id int)", "DROP TABLE orders", "SELECT sneaky_write()")) {
                 DbmcpException e = fails(w, query(sql));
                 assertEquals(ErrorCode.SQL_ERROR, e.code, sql);
-                // MySQLのドライバは、DBに送る前に自分で断ることがある
+                // The MySQL driver sometimes refuses by itself before sending anything to the database
                 assertTrue(List.of("25006", "S1009").contains(e.sqlState), sql + ": " + e.sqlState + e.getMessage());
             }
             assertEquals("[[5000]]", rows(w.call(query("SELECT count(*) FROM orders"), T)).toString());
@@ -100,8 +100,8 @@ class WorkerProcessTest {
             assertEquals(ErrorCode.SQL_ERROR, fails(w, Map.of("type", "prepare", "sql", "SELECT no_such FROM customers")).code);
             long start = System.nanoTime();
             w.call(Map.of("type", "prepare", "sql", db == TestDb.PG ? "SELECT pg_sleep(3)" : "SELECT SLEEP(3)"), T);
-            assertTrue(System.nanoTime() - start < 2_000_000_000L, "準備だけのはずが実行された");
-            // MySQLは、読み取り専用のトランザクションでは書き込みの準備も断る。段階2では別の手順にする
+            assertTrue(System.nanoTime() - start < 2_000_000_000L, "it should only be prepared, but it ran");
+            // In a read-only transaction, MySQL refuses even to prepare a write
             if (db == TestDb.PG) w.call(Map.of("type", "prepare", "sql", "UPDATE orders SET status = 'x'"), T);
         }
     }
@@ -114,12 +114,12 @@ class WorkerProcessTest {
             long start = System.nanoTime();
             assertEquals(ErrorCode.TIMEOUT, assertThrows(DbmcpException.class, () -> w.call(query(sleep), Duration.ofSeconds(1))).code);
             assertTrue(System.nanoTime() - start < 5_000_000_000L);
-            assertTrue(w.isAlive(), "取り消しで止まり、プロセスは残る");
+            assertTrue(w.isAlive(), "it stops when cancelled, and the process stays alive");
             Cancellation stop = new Cancellation();
             Runnable stopSoon = () -> CompletableFuture.delayedExecutor(500, TimeUnit.MILLISECONDS).execute(stop::cancel);
             assertEquals(ErrorCode.CANCELLED, assertThrows(DbmcpException.class, () -> w.call(query(sleep), T, stop, stopSoon)).code);
-            assertEquals(ErrorCode.CANCELLED, assertThrows(DbmcpException.class, () -> w.call(query("SELECT 1"), T, stop, () -> fail("止めた後には送らない"))).code);
-            // 実行中は順番待ちになり、上限（この試験では2秒）で断る
+            assertEquals(ErrorCode.CANCELLED, assertThrows(DbmcpException.class, () -> w.call(query("SELECT 1"), T, stop, () -> fail("nothing is sent after the stop"))).code);
+            // While another request runs, it waits for its turn, and is refused after the limit (2 seconds in this test)
             Cancellation other = new Cancellation();
             CountDownLatch sent = new CountDownLatch(1);
             Thread t = Thread.ofVirtual().start(() -> assertThrows(DbmcpException.class, () -> w.call(query(sleep), T, other, sent::countDown)));
@@ -134,7 +134,7 @@ class WorkerProcessTest {
     @ParameterizedTest
     @EnumSource(names = {"PG", "MY"})
     void describes(TestDb db) throws Exception {
-        try (WorkerProcess w = db.start("rw")) { // MySQLでは、実行の権限のない関数は見えない
+        try (WorkerProcess w = db.start("rw")) { // On MySQL, functions that the account may not run are not visible
             String s = db == TestDb.PG ? "public" : "shop";
             assertTrue(w.call(meta("schemas"), T).toString().contains(db == TestDb.PG
                     ? "{databaseName=shop, schemaName=public, isDefault=true}" : "{databaseName=shop, schemaName=null, isDefault=true}"));
@@ -194,7 +194,7 @@ class WorkerProcessTest {
                 if (step.equals("prepare")) assertNotNull(r.get("badColumn"));
             }
             Map<String, Object> refused = admin.call(Map.of("type", "writeTest", "step", "refused", "table", "db_mcp_test_abcd1234"), T);
-            assertNull(refused.get("insert"), "管理者なので通ってしまう");
+            assertNull(refused.get("insert"), "it succeeds because this is an administrator");
             admin.call(Map.of("type", "writeTest", "step", "drop", "table", "db_mcp_test_abcd1234"), T);
             assertEquals(ErrorCode.DRIVER_FAILED, fails(admin, Map.of("type", "writeTest", "step", "drop", "table", "orders")).code);
             assertEquals("[[1]]", rows(admin.call(query("SELECT 1"), T)).toString());
@@ -221,15 +221,15 @@ class WorkerProcessTest {
         Files.delete(dir.resolve("app2.mv.db"));
         Path left = Files.createDirectories(TestDb.work().resolve("999999999-left"));
         try (WorkerProcess w = TestDb.H2.start(url, "sa", "")) {
-            assertFalse(Files.exists(left), "先に終わったDB MCPの残りは消す");
+            assertFalse(Files.exists(left), "deletes what a DB MCP that has already ended left behind");
             assertEquals(false, w.call(Map.of("type", "check"), T).get("accountReadOnly"));
             assertEquals("90097", fails(w, query("INSERT INTO t VALUES (2)")).sqlState);
         }
-        assertArrayEquals(before, Files.readAllBytes(dir.resolve("app.mv.db")), "読むだけなら、ファイルは変わらない");
+        assertArrayEquals(before, Files.readAllBytes(dir.resolve("app.mv.db")), "reading alone does not change the file");
         for (String bad : List.of(url + "x", url + ";ACCESS_MODE_DATA=rw", "jdbc:h2:mem:a"))
             assertEquals(ErrorCode.CONNECTION_FAILED, failsToStartOrRead(TestDb.H2, bad), bad);
         try (var s = Files.list(dir)) {
-            assertEquals(List.of("app.mv.db"), s.map(p -> p.getFileName().toString()).toList(), "ほかのファイルを作らない");
+            assertEquals(List.of("app.mv.db"), s.map(p -> p.getFileName().toString()).toList(), "creates no other files");
         }
     }
 
@@ -255,7 +255,7 @@ class WorkerProcessTest {
             assertEquals("verified", r.get("readOnlyTransaction"));
             assertEquals("[[1, 007, 2026-01-02, 1.5, {type=binary, bytes=2}, 1], [2, 日本, xx, zz, null, 0], [9007199254740993, big, null, 10, 文字, null]]",
                     rows(w.call(query("SELECT * FROM t ORDER BY id"), T)).toString());
-            // 式の列は型が決まらない。前の行に引きずられず、文字列の先頭の0も落とさない
+            // The type of a column with an expression is not fixed. It does not depend on the row before, and a leading 0 in a string is kept
             assertEquals("[[1], [007], [null]]", rows(w.call(query("SELECT 1 UNION ALL SELECT '007' UNION ALL SELECT NULL"), T)).toString());
             assertEquals("[[1]]", rows(w.call(query("SELECT id FROM t WHERE amount + 0 > ? AND name = ?", new java.math.BigDecimal("1.25"), "007"), T)).toString());
             for (String sql : List.of("INSERT INTO t(id,name) VALUES (9,'x')", "CREATE TABLE z(a)", "CREATE TEMP TABLE z(a)", "PRAGMA user_version = 5",
@@ -271,18 +271,18 @@ class WorkerProcessTest {
             assertTrue(described.contains("table=t, tableColumns=[id]") && described.contains("name=ix"), described);
             assertTrue(w.call(meta("describe", "objectName", "t"), T).toString().contains("table=注文 表"));
             assertFalse(w.call(meta("search", "namePattern", "name"), T).toString().contains("sqlite_"));
-            assertTrue(fails(w, meta("objects", "kind", "FUNCTION")).getMessage().contains("持ちません"));
+            assertTrue(fails(w, meta("objects", "kind", "FUNCTION")).getMessage().contains("does not store functions"));
             assertTrue(fails(w, Map.of("type", "prepare", "sql", "SELECT nope FROM t")).getMessage().contains("no such column"));
         }
         assertArrayEquals(before, Files.readAllBytes(file));
         for (String bad : List.of("jdbc:sqlite:" + dir.resolve("none.db"), url + "?open_mode=6", "jdbc:sqlite::memory:", "jdbc:sqlite:", "jdbc:sqlite:rel.db", "jdbc:sqlite:file:" + file))
             assertEquals(ErrorCode.CONNECTION_FAILED, failsToStartOrRead(TestDb.SQLITE, bad), bad);
         try (var s = Files.list(dir)) {
-            assertEquals(1, s.count(), "ほかのファイルを作らない");
+            assertEquals(1, s.count(), "creates no other files");
         }
     }
 
-    /** 接続先の [properties] で、読み取り専用を外せない。 */
+    /** The connection's [properties] cannot turn read-only off. */
     @Test void propertiesCannotTurnReadOnlyOff(@TempDir Path dir) throws Exception {
         String url = "jdbc:sqlite:" + dir.resolve("a.db");
         TestDb.SQLITE.run(url, "", "", "create table t(id int)");

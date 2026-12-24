@@ -8,12 +8,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** AIに見せる14個のツールの、名前、説明、入力。 */
+/** The names, descriptions and inputs of the 14 tools for the AI. */
 final class Tools {
     interface Call { Map<String, Object> run(Service s, Caller c, Args a) throws DbmcpException; }
 
     record Definition(String name, String title, String description, Map<String, Object> properties, List<String> required, Call call) {
-        /** データを変えうるツール。下見も、いったん実行してから取り消す。 */
+        /** Tools that could change data. A preview also runs the change before rolling it back. */
         boolean writes() { return name.endsWith("_change"); }
 
         Map<String, Object> schema() {
@@ -26,111 +26,111 @@ final class Tools {
         }
     }
 
-    private static final Map<String, Object> CONNECTION = text("接続先の名前。list_database_connections が返す connectionId をそのまま渡す。例: dev-orders");
-    private static final Map<String, Object> DATABASE = text("データベース名。省くと、つないでいるデータベース。DBのファイルを直接開くSQLiteやH2では要らない。例: shop");
-    private static final Map<String, Object> SCHEMA = text("スキーマ名。省くと全スキーマが対象。例: public");
-    private static final Map<String, Object> OFFSET = integer("続きを読む位置。前の結果の nextOffset をそのまま渡す。初めは省く", 0, null);
-    private static final Map<String, Object> ROWS = integer("返す行数の上限。省くと接続先の設定（初期値は100）。例: 20", 1, 1000);
+    private static final Map<String, Object> CONNECTION = text("The name of the connection. Pass the connectionId from list_database_connections as it is. Example: dev-orders");
+    private static final Map<String, Object> DATABASE = text("The database name. If omitted, the connected database. Not needed for SQLite or H2 when the database file is opened directly. Example: shop");
+    private static final Map<String, Object> SCHEMA = text("The schema name. If omitted, all schemas. Example: public");
+    private static final Map<String, Object> OFFSET = integer("Where to continue reading. Pass the nextOffset of the previous result as it is. Omit it the first time", 0, null);
+    private static final Map<String, Object> ROWS = integer("The maximum number of rows to return. If omitted, the connection's setting (100 by default). Example: 20", 1, 1000);
 
-    private static final Map<String, Object> CHANGE = text("変更のSQLを1文。値は ? と書いてパラメータで渡す。例: UPDATE orders SET status = ? WHERE id = ?");
+    private static final Map<String, Object> CHANGE = text("One SQL statement that makes a change. Write values as ? and pass them as parameters. Example: UPDATE orders SET status = ? WHERE id = ?");
 
     private Tools() {}
 
     static final List<Definition> ALL = List.of(
-        new Definition("list_database_connections", "接続先の一覧",
-            "利用者が登録したDBの接続先を一覧にする。DBを使う作業では最初に呼び、返ってきた connectionId をほかのツールに渡す。"
-            + "環境（開発、検証、本番）、操作の種類ごとの権限（allow、ask、deny）、書き込めるか（canWrite）、使えないときの理由も分かる。"
-            + "接続先の追加や権限の変更はできない。必要なら、利用者に端末での操作を頼む。",
+        new Definition("list_database_connections", "List connections",
+            "Lists the database connections that the user has registered. For any work with a database, call this first and pass the returned connectionId to the other tools. "
+            + "Also shows the environment (development, staging, production), the permission for each kind of operation (allow, ask, deny), whether writing is possible (canWrite), and why a connection cannot be used. "
+            + "It cannot add connections or change permissions. If that is needed, ask the user to do it in a terminal.",
             Map.of(), List.of(), (s, c, a) -> s.listConnections()),
-        new Definition("test_database_connection", "接続の確認",
-            "接続先につながるかを確かめる。製品と版、読み取り用アカウントで書き込めないと確かめられたか、名前を囲む引用符、"
-            + "引用符のない名前の大文字と小文字の扱いも返す。SQLを書く前に製品や引用符を知りたいときや、接続の失敗を調べるときに使う。"
-            + "決まった検査だけを行い、表の中身は読まない。",
+        new Definition("test_database_connection", "Test a connection",
+            "Checks whether the connection works. Also returns the product and version, whether it was verified that the read account cannot write, the quotes to put around names, "
+            + "and how upper and lower case are treated in unquoted names. Use it to learn the product or the quotes before writing SQL, or to investigate a failed connection. "
+            + "It runs only fixed checks and does not read the contents of tables.",
             props("connectionId", CONNECTION), List.of("connectionId"), (s, c, a) -> s.testConnection(c, a.required("connectionId"))),
-        new Definition("list_database_schemas", "スキーマの一覧",
-            "接続先にあるスキーマとデータベースの名前を一覧にする。表を探す前に、どのスキーマがあるかを知りたいときに使う。"
-            + "isDefault は、スキーマ名を付けずに書いたときに使われるもの。isSystem は製品が自分で使うもの。"
-            + "表の名前の一部が分かっているなら、search_database_objects のほうが早い。",
+        new Definition("list_database_schemas", "List schemas",
+            "Lists the names of the schemas and databases on the connection. Use it before looking for tables, to learn which schemas exist. "
+            + "isDefault marks the one used when no schema name is written. isSystem marks those that the product uses itself. "
+            + "If you know part of the table's name, search_database_objects is faster.",
             props("connectionId", CONNECTION), List.of("connectionId"),
-            (s, c, a) -> s.metadata(c, a.required("connectionId"), "スキーマの一覧", request("schemas"))),
-        new Definition("list_schema_object_kinds", "種類の一覧",
-            "接続先で使える、オブジェクトの種類（TABLE、VIEW、FUNCTION、PROCEDUREなど）を一覧にする。"
-            + "種類の名前は製品によって違うので、list_schema_objects の kind に何を渡せるか分からないときに使う。"
-            + "表やビューだけを見たいなら、呼ばなくてよい。",
+            (s, c, a) -> s.metadata(c, a.required("connectionId"), "List schemas", request("schemas"))),
+        new Definition("list_schema_object_kinds", "List kinds of objects",
+            "Lists the kinds of objects available on the connection (TABLE, VIEW, FUNCTION, PROCEDURE and so on). "
+            + "The names of the kinds differ between products, so use it when you do not know what to pass as kind to list_schema_objects. "
+            + "If you only want to see tables and views, you do not need to call it.",
             props("connectionId", CONNECTION), List.of("connectionId"),
-            (s, c, a) -> s.metadata(c, a.required("connectionId"), "種類の一覧", request("kinds"))),
-        new Definition("list_schema_objects", "表などの一覧",
-            "スキーマにある表、ビュー、関数、プロシージャの名前とコメントを、最大200件返す。スキーマの全体を見渡すときに使う。"
-            + "続きがあれば nextOffset が返るので、offset に渡して呼び直す。索引や連番などは、kind を指定したときだけ返る。"
-            + "列は返さない。列を知りたいときは get_database_object_description を、名前で探すときは search_database_objects を使う。",
+            (s, c, a) -> s.metadata(c, a.required("connectionId"), "List kinds of objects", request("kinds"))),
+        new Definition("list_schema_objects", "List tables and other objects",
+            "Returns the names and comments of up to 200 tables, views, functions and procedures in a schema. Use it to get an overview of a whole schema. "
+            + "If there are more, nextOffset is returned. Pass it as offset and call again. Indexes, sequences and so on are returned only if you specify kind. "
+            + "It does not return columns. To see columns, use get_database_object_description. To search by name, use search_database_objects.",
             props("connectionId", CONNECTION, "databaseName", DATABASE, "schemaName", SCHEMA,
-                "kind", text("種類。省くと表、ビュー、関数、プロシージャ。例: TABLE"), "offset", OFFSET), List.of("connectionId"),
-            (s, c, a) -> s.metadata(c, a.required("connectionId"), "一覧: " + place(a, a.text("kind")), located(a, "objects"))),
-        new Definition("get_database_object_description", "表や関数の説明",
-            "1つの表やビューの、列、型、主キー、外部キー、この表を参照している表、索引、コメントを返す。SQLを書く前に、列の名前と型を確かめるために使う。"
-            + "kind に FUNCTION か PROCEDURE を渡すと、引数と戻り値の型を返す。同じ名前の関数が複数あれば、すべて返す。"
-            + "製品から取れなかった項目は unavailable に並ぶ。空とは意味が違うので注意する。表の中身は返さない。",
+                "kind", text("The kind. If omitted, tables, views, functions and procedures. Example: TABLE"), "offset", OFFSET), List.of("connectionId"),
+            (s, c, a) -> s.metadata(c, a.required("connectionId"), "List: " + place(a, a.text("kind")), located(a, "objects"))),
+        new Definition("get_database_object_description", "Describe a table or function",
+            "Returns the columns, types, primary key, foreign keys, tables that refer to this one, indexes and comments of one table or view. Use it to check the names and types of columns before writing SQL. "
+            + "If you pass FUNCTION or PROCEDURE as kind, it returns the types of the arguments and the return value. If several functions have the same name, it returns all of them. "
+            + "Items that the product could not provide are listed in unavailable. Note that this does not mean the same as empty. It does not return the contents of the table.",
             props("connectionId", CONNECTION, "databaseName", DATABASE, "schemaName", SCHEMA,
-                "kind", text("種類。表とビューなら省ける。関数は FUNCTION、プロシージャは PROCEDURE"),
-                "objectName", text("表や関数の名前。スキーマ名は付けず、引用符でも囲まない。例: orders")), List.of("connectionId", "objectName"),
-            (s, c, a) -> s.metadata(c, a.required("connectionId"), "説明: " + place(a, a.required("objectName")), located(a, "describe"))),
-        new Definition("preview_table_data", "表の先頭の行",
-            "表やビューの先頭の行を、SQLを書かずに読む。どんな値が入っているかをざっと見たいときに使う。並び順は決まっていない。"
-            + "条件、並べ替え、集計、結合が要るときは execute_sql_query を使う。"
-            + "行が残っていれば resultSetId と nextOffset が返るので、fetch_query_result で続きを読める。",
+                "kind", text("The kind. Can be omitted for tables and views. FUNCTION for a function, PROCEDURE for a procedure"),
+                "objectName", text("The name of the table or function, without the schema name and without quotes. Example: orders")), List.of("connectionId", "objectName"),
+            (s, c, a) -> s.metadata(c, a.required("connectionId"), "Describe: " + place(a, a.required("objectName")), located(a, "describe"))),
+        new Definition("preview_table_data", "Preview table rows",
+            "Reads the first rows of a table or view without writing SQL. Use it for a quick look at what values it contains. The rows are in no particular order. "
+            + "If you need conditions, sorting, aggregation or joins, use execute_sql_query. "
+            + "If more rows remain, resultSetId and nextOffset are returned, and you can read on with fetch_query_result.",
             props("connectionId", CONNECTION, "databaseName", DATABASE, "schemaName", SCHEMA,
-                "tableName", text("表かビューの名前。スキーマ名は付けず、引用符でも囲まない。例: orders"), "maxRowCount", ROWS), List.of("connectionId", "tableName"),
+                "tableName", text("The name of the table or view, without the schema name and without quotes. Example: orders"), "maxRowCount", ROWS), List.of("connectionId", "tableName"),
             (s, c, a) -> s.preview(c, a.required("connectionId"), a.text("databaseName"), a.text("schemaName"), a.required("tableName"), a.integer("maxRowCount"))),
-        new Definition("execute_sql_query", "読み取りのSQLを実行",
-            "読み取りのSQL（SELECT、WITH、SHOW、EXPLAINなど）を1文だけ実行し、列と行を返す。データや表定義を変えるときは execute_sql_change を使う。EXPLAIN ANALYZE は使えない。"
-            + "値はSQLに直接書かず、? と書いて queryParameters で渡す。例: queryText が SELECT id FROM orders WHERE status = ? で、queryParameters が [\"paid\"]。"
-            + "件数が多い表では、条件や集計で絞る。行が残っていれば resultSetId と nextOffset が返るので、fetch_query_result で続きを読む。"
-            + "update のような単語を列の名前に使うときは、引用符で囲む。PostgreSQLのJSONBの ? 演算子は ?? と書く。"
-            + "桁の多い数値は文字列で、バイナリは大きさだけで返る。",
-            props("connectionId", CONNECTION, "queryText", text("SQLを1文。例: SELECT status, count(*) FROM orders GROUP BY status"),
+        new Definition("execute_sql_query", "Run a read query",
+            "Runs one SQL statement that reads (SELECT, WITH, SHOW, EXPLAIN and so on) and returns its columns and rows. To change data or the schema, use execute_sql_change. EXPLAIN ANALYZE cannot be used. "
+            + "Do not write values directly in the SQL. Write ? and pass them in queryParameters. Example: queryText is SELECT id FROM orders WHERE status = ? and queryParameters is [\"paid\"]. "
+            + "For large tables, narrow the result down with conditions or aggregation. If more rows remain, resultSetId and nextOffset are returned, so read on with fetch_query_result. "
+            + "When a word such as update is the name of a column, put it in quotes. Write the ? operator of JSONB in PostgreSQL as ??. "
+            + "Numbers with many digits are returned as strings, and binary data only as its size.",
+            props("connectionId", CONNECTION, "queryText", text("One SQL statement. Example: SELECT status, count(*) FROM orders GROUP BY status"),
                 "queryParameters", parameters(), "maxRowCount", ROWS), List.of("connectionId", "queryText"),
             (s, c, a) -> s.query(c, a.required("connectionId"), a.required("queryText"), a.list("queryParameters"), a.integer("maxRowCount"))),
-        new Definition("preview_sql_change", "変更の下見",
-            "データや表定義を変えるSQLを1文だけ実行し、すぐに取り消して、変わる行数を返す。データは変わらない。execute_sql_change の前に、条件が正しいかを確かめるために使う。"
-            + "UPDATEとDELETEでは、変わる行の一部を、変更前の値で sampleRows に返す。変えたい行だけが含まれているかを、必ず見て確かめる。"
-            + "トリガーや外部キーの連動で、ほかの行も変わるときは otherChangedRowCount に、DROPとTRUNCATEで消える行は removedRowCount に出る。"
-            + "実行する間は行や表がロックされ、連番は進んだまま戻らない。取り消せると確かめられない変更（H2のCREATEやTRUNCATEなど）では使えない。",
+        new Definition("preview_sql_change", "Preview a change",
+            "Runs one SQL statement that changes data or the schema, rolls it back at once, and returns the number of rows that would change. The data does not change. Use it before execute_sql_change to check that the conditions are correct. "
+            + "For UPDATE and DELETE, returns some of the affected rows in sampleRows, with their values before the change. Always look at them to check that they are all rows you want to change. "
+            + "If other rows also change through triggers or foreign keys, their number is in otherChangedRowCount. The number of rows that DROP or TRUNCATE deletes is in removedRowCount. "
+            + "While it runs, rows or tables are locked, and sequences advance and do not go back. It cannot be used for changes that DB MCP cannot confirm can be rolled back (such as CREATE and TRUNCATE on H2).",
             props("connectionId", CONNECTION, "queryText", CHANGE, "queryParameters", parameters(), "queryParameterSets", parameterSets()),
             List.of("connectionId", "queryText"), (s, c, a) -> s.previewChange(c, a.required("connectionId"), a.required("queryText"), a.sets())),
-        new Definition("execute_sql_change", "変更のSQLを実行",
-            "データを変えるSQL（INSERT、UPDATE、DELETE、MERGE、TRUNCATE）か、表定義を変えるSQL（CREATE、ALTER、DROP）を1文だけ実行し、確定する。"
-            + "データの変更では、変わるはずの行数を expectedRowCount に必ず入れる。実際の行数と違うか、上限を超えると、確定せずに取り消してエラーを返す。"
-            + "違ったときは、行数だけを変えてやり直すことはできない。preview_sql_change で、変わる行が意図したものかを先に確かめる。"
-            + "同じSQLを値だけ変えて繰り返すときは queryParameterSets にまとめると、全部が成功したときだけ確定する。"
-            + "INSERTでは、DBが自動で付けた番号が generatedKeys に入る。RETURNING も使える（PostgreSQLとSQLite）。"
-            + "権限が ask の接続先では、利用者に確認のフォームが出る。BEGINやCOMMIT、GRANT、プロシージャの呼び出しはできない。"
-            + "OUTCOME_UNKNOWN が返ったら、やり直す前に今の値を確かめる。",
+        new Definition("execute_sql_change", "Run a change",
+            "Runs and commits one SQL statement that changes data (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) or the schema (CREATE, ALTER, DROP). "
+            + "For data changes, always put the number of rows that should change in expectedRowCount. If the actual number differs or is over the limit, the change is rolled back instead of committed, and an error is returned. "
+            + "After a mismatch, you cannot retry with only the number changed. First use preview_sql_change to check that the affected rows are the intended ones. "
+            + "To repeat the same SQL with different values, put them together in queryParameterSets. They are committed only if all of them succeed. "
+            + "For INSERT, the keys that the database generated are in generatedKeys. RETURNING also works (PostgreSQL and SQLite). "
+            + "On connections whose permission is ask, a confirmation form is shown to the user. BEGIN, COMMIT, GRANT and procedure calls are not possible. "
+            + "If OUTCOME_UNKNOWN is returned, check the current values before trying again.",
             props("connectionId", CONNECTION, "queryText", CHANGE, "queryParameters", parameters(), "queryParameterSets", parameterSets(),
-                "expectedRowCount", integer("変わるはずの行数。queryParameterSets を使うときは合計。連動して変わる行は含めない。表定義の変更とTRUNCATEでは省く。例: 1", 0, null),
-                "reason", text("何のための変更か。利用者の確認と記録に使う。例: 注文42の状態を支払い済みに直す")),
+                "expectedRowCount", integer("The number of rows that should change. With queryParameterSets, the total. Does not include rows that change as a side effect. Omit it for schema changes and TRUNCATE. Example: 1", 0, null),
+                "reason", text("What the change is for. Used for the user's confirmation and the log. Example: Correct the status of order 42 to paid")),
             List.of("connectionId", "queryText", "reason"),
             (s, c, a) -> s.change(c, a.required("connectionId"), a.required("queryText"), a.sets(), a.required("reason"), a.count("expectedRowCount"))),
-        new Definition("fetch_query_result", "結果の続き",
-            "execute_sql_query か preview_table_data の結果の、続きの行を返す。SQLは流し直さず、最初に取っておいた結果（最大1,000行、10分間）から返すので、途中でデータが変わってもずれない。"
-            + "前の結果の resultSetId と nextOffset を渡す。nextOffset が返らなくなったら終わり。"
-            + "RESULT_EXPIRED になったら、必要に応じてSQLを実行し直す。",
-            props("resultSetId", text("結果の番号。例: r-17"), "offset", integer("読み始める行。前の結果の nextOffset をそのまま渡す。例: 100", 0, null)),
+        new Definition("fetch_query_result", "Read more of a result",
+            "Returns the next rows of a result from execute_sql_query or preview_table_data. It does not run the SQL again but reads from the result stored the first time (up to 1,000 rows, for 10 minutes), so the rows do not shift even if the data changes meanwhile. "
+            + "Pass the resultSetId and nextOffset of the previous result. When nextOffset is no longer returned, you have reached the end. "
+            + "If you get RESULT_EXPIRED, run the SQL again if you need to.",
+            props("resultSetId", text("The ID of the result. Example: r-17"), "offset", integer("The row to start reading from. Pass the nextOffset of the previous result as it is. Example: 100", 0, null)),
             List.of("resultSetId", "offset"), (s, c, a) -> s.fetch(c, a.required("resultSetId"), a.offset())),
-        new Definition("list_recent_sql_queries", "実行中と最近のSQL",
-            "この会話のサーバーから実行した、実行中と最近のSQLを、新しい順に最大50件返す。状態、所要時間、行数と、止めるときに使う sessionId が分かる。"
-            + "長くかかっているSQLを調べるときや、前に実行したSQLを見直すときに使う。ほかのプログラムやほかの利用者のSQLは出ない。",
+        new Definition("list_recent_sql_queries", "List running and recent SQL",
+            "Returns up to 50 running and recent SQL statements that were run from this conversation's server, newest first. Shows their status, elapsed time and number of rows, and the sessionId used to stop them. "
+            + "Use it to investigate SQL that takes a long time, or to look back at SQL that was run before. SQL from other programs or other users is not shown.",
             props("connectionId", CONNECTION), List.of("connectionId"), (s, c, a) -> s.recentQueries(a.required("connectionId"))),
-        new Definition("cancel_sql_query", "SQLを止める",
-            "実行中のSQLを止める。list_recent_sql_queries が返す sessionId を渡す。sessionId は実行中のSQLの番号で、Claude Codeの会話の番号ではない。"
-            + "このサーバーから実行したSQLだけを止められる。すでに終わっていれば stopped は false になる。",
-            props("sessionId", text("止めるSQLの番号。例: q-3")), List.of("sessionId"), (s, c, a) -> s.cancel(c, a.required("sessionId"))),
-        new Definition("search_database_objects", "名前で探す",
-            "すべてのスキーマから、表、ビュー、列、関数、プロシージャを名前で探し、最大200件返す。「顧客のメールアドレスはどの表にあるか」のように、場所が分からないときに使う。"
-            + "大文字と小文字は区別しない。名前の一部を渡せば、それを含むものが見つかる。* を使うと名前の全体と比べる（例: order_*）。"
-            + "コメントや表の中身は探さない。製品が自分で使うスキーマは、schemaName で指定したときだけ探す。",
-            props("connectionId", CONNECTION, "namePattern", text("探す名前。例: email、order_*"), "databaseName", DATABASE, "schemaName", SCHEMA,
-                "kind", text("種類。省くとすべて。列だけなら COLUMN、表だけなら TABLE"), "offset", OFFSET), List.of("connectionId", "namePattern"),
-            (s, c, a) -> s.metadata(c, a.required("connectionId"), "検索: " + a.required("namePattern"), located(a, "search"))));
+        new Definition("cancel_sql_query", "Stop SQL",
+            "Stops running SQL. Pass the sessionId from list_recent_sql_queries. sessionId is the ID of the running SQL, not the ID of the Claude Code conversation. "
+            + "Only SQL that was run from this server can be stopped. If it has already ended, stopped is false.",
+            props("sessionId", text("The ID of the SQL to stop. Example: q-3")), List.of("sessionId"), (s, c, a) -> s.cancel(c, a.required("sessionId"))),
+        new Definition("search_database_objects", "Search by name",
+            "Searches all schemas for tables, views, columns, functions and procedures by name, and returns up to 200 of them. Use it when you do not know where something is, as in \"Which table has the customers' email addresses?\". "
+            + "Upper and lower case are treated the same. If you pass part of a name, anything that contains it is found. If you use *, it is compared with the whole name (example: order_*). "
+            + "It does not search comments or the contents of tables. Schemas that the product uses itself are searched only if you specify them in schemaName.",
+            props("connectionId", CONNECTION, "namePattern", text("The name to search for. Examples: email, order_*"), "databaseName", DATABASE, "schemaName", SCHEMA,
+                "kind", text("The kind. If omitted, all kinds. COLUMN for columns only, TABLE for tables only"), "offset", OFFSET), List.of("connectionId", "namePattern"),
+            (s, c, a) -> s.metadata(c, a.required("connectionId"), "Search: " + a.required("namePattern"), located(a, "search"))));
 
     private static Map<String, Object> request(String what) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -152,7 +152,7 @@ final class Tools {
     private static String place(Args a, String name) throws DbmcpException {
         List<String> parts = new ArrayList<>();
         for (String p : new String[] {a.text("databaseName"), a.text("schemaName"), name}) if (p != null) parts.add(p);
-        return parts.isEmpty() ? "すべて" : String.join(".", parts);
+        return parts.isEmpty() ? "everything" : String.join(".", parts);
     }
 
     private static Map<String, Object> text(String description) { return Map.of("type", "string", "description", description); }
@@ -169,8 +169,8 @@ final class Tools {
     private static Map<String, Object> parameters() {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("type", "array");
-        m.put("description", "? に入れる値を、出てくる順に並べる。文字列、数値、真偽値、null はそのまま書く。日付など型の区別が要る値は "
-                + "{\"type\": \"timestamp\", \"value\": \"2026-12-01T00:00:00\"} と書く。使える型は string、integer、decimal、boolean、date、time、timestamp、timestamptz、uuid、binary（Base64）");
+        m.put("description", "The values for the ? marks, in the order they appear. Write strings, numbers, booleans and null as they are. For values whose type matters, such as dates, write "
+                + "{\"type\": \"timestamp\", \"value\": \"2026-12-01T00:00:00\"}. Available types: string, integer, decimal, boolean, date, time, timestamp, timestamptz, uuid, binary (Base64)");
         m.put("items", Map.of());
         return m;
     }
@@ -178,7 +178,7 @@ final class Tools {
     private static Map<String, Object> parameterSets() {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("type", "array");
-        m.put("description", "同じSQLを繰り返すときの、パラメータの組の並び（1,000組まで）。queryParameters とは一緒に使わない。例: [[\"paid\", 1], [\"paid\", 2]]");
+        m.put("description", "A list of parameter sets for repeating the same SQL (up to 1,000 sets). Do not use it together with queryParameters. Example: [[\"paid\", 1], [\"paid\", 2]]");
         m.put("items", Map.of("type", "array", "items", Map.of()));
         return m;
     }

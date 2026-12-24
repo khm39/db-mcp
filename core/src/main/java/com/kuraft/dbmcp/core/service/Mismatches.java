@@ -7,15 +7,15 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 見込みの行数が違って取り消した変更を覚えておく。
- * エラーに出た行数をそのまま入れ直すだけでは、見込みと照合する意味がないので、下見で変わる行を確かめるまで断る。
+ * Remembers the changes that were rolled back because the expected row count did not match.
+ * Checking the count would mean nothing if the AI could just copy the count from the error, so such a retry is refused until a preview has checked the affected rows.
  */
 final class Mismatches {
     private static final int KEEP = 100;
 
     private final Map<String, Long> expected = new LinkedHashMap<>();
 
-    /** 空白の違いだけなら、同じ変更とみなす。 */
+    /** If only the white space differs, it counts as the same change. */
     private static String key(String connection, Changes.Request q) {
         return connection + "\n" + q.sql().strip().replaceAll("\\s+", " ") + "\n" + Frames.JSON.writeValueAsString(q.parameterSets());
     }
@@ -27,10 +27,10 @@ final class Mismatches {
 
     synchronized void previewed(String connection, Changes.Request q) { expected.remove(key(connection, q)); }
 
-    /** 同じ見込みのままなら、データの側が直ったのかもしれないので通す。 */
+    /** With the same expected count, the data itself may have been corrected, so let it through. */
     synchronized void check(String connection, Changes.Request q) throws DbmcpException {
         Long before = expected.get(key(connection, q));
         if (before != null && !before.equals(q.expectedRows()))
-            throw new DbmcpException(ErrorCode.PREVIEW_REQUIRED, "同じ変更が、見込みの行数と違って取り消されたばかりです。行数だけを変えて、やり直すことはできません");
+            throw new DbmcpException(ErrorCode.PREVIEW_REQUIRED, "The same change was just rolled back because the expected row count did not match. It cannot be retried with only the count changed");
     }
 }

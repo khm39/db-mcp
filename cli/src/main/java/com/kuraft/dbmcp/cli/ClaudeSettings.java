@@ -10,7 +10,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** Claude Codeの settings.json に、DB MCPのルールとフックを足したり外したりする。ほかの設定は変えない。 */
+/** Adds DB MCP's rules and hooks to Claude Code's settings.json, or removes them. Does not change any other settings. */
 final class ClaudeSettings {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     static final String ALLOW = "mcp__db-mcp__*";
@@ -19,7 +19,7 @@ final class ClaudeSettings {
     private final List<String> deny;
     final List<String> changes = new ArrayList<>();
 
-    /** homeRule は、権限のルールで ~/.db-mcp を表す書き方。 */
+    /** homeRule is how the permission rules refer to ~/.db-mcp. */
     ClaudeSettings(ObjectNode root, String homeRule) {
         this.root = root;
         this.deny = List.of("mcp__db-mcp__sync_session", "Read(" + homeRule + "/**)", "Edit(" + homeRule + "/**)", "Bash(db-mcp *)");
@@ -51,7 +51,7 @@ final class ClaudeSettings {
         JsonNode n = parent.get(key);
         if (n == null) return parent.putArray(key);
         if (n instanceof ArrayNode a) return a;
-        throw new UnusableException(path + key + " の形が、知っているものと違います");
+        throw new UnusableException(path + key + " has a form that DB MCP does not know");
     }
 
     private void addText(ArrayNode a, String text, String where) {
@@ -85,9 +85,9 @@ final class ClaudeSettings {
         ArrayNode groups = array(hooks, event, "hooks.");
         ObjectNode wanted = hook(matcher, input);
         for (JsonNode g : groups) if (g.equals(wanted)) return;
-        removeHook(hooks, event); // 前の版が足した、古い形
+        removeHook(hooks, event); // The old form that an earlier version added
         array(hooks, event, "hooks.").add(wanted);
-        changes.add("+ hooks." + event + ": " + matcher + " のときに db-mcp の sync_session へ会話の番号を知らせる");
+        changes.add("+ hooks." + event + ": on " + matcher + ", report the conversation ID to sync_session of db-mcp");
     }
 
     private void removeHook(ObjectNode hooks, String event) {
@@ -101,7 +101,7 @@ final class ClaudeSettings {
                     removed = true;
                 }
             if (!removed) continue;
-            changes.add("- hooks." + event + ": sync_session への知らせ");
+            changes.add("- hooks." + event + ": the report to sync_session");
             if (list.isEmpty()) groups.remove(i);
         }
         if (groups.isEmpty()) hooks.remove(event);

@@ -21,7 +21,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 
-/** 暗号化したパスワードの保管。接続先、用途、URL、ユーザー名のどれかが変わると取り出せない。 */
+/** Stores encrypted passwords. A password cannot be retrieved if the connection, purpose, URL or user name has changed. */
 public final class Vault {
     private static final TypeReference<TreeMap<String, Map<String, String>>> TYPE = new TypeReference<>() {};
 
@@ -39,12 +39,12 @@ public final class Vault {
     public String get(Key key, ConnectionConfig c, Use use) throws DbmcpException {
         try {
             Map<String, String> e = read().get(id(c.name(), use));
-            if (e == null) throw unavailable("パスワードが保管されていません", c);
+            if (e == null) throw unavailable("No password is stored", c);
             byte[] data = crypt(Cipher.DECRYPT_MODE, key, Base64.getDecoder().decode(e.get("nonce")), c, use, Base64.getDecoder().decode(e.get("data")));
-            if (data == null) throw unavailable("パスワードを復号できません。URLかユーザー名、または鍵が、保管したときと違います", c);
+            if (data == null) throw unavailable("The password cannot be decrypted. The URL, the user name or the key differs from when it was stored", c);
             return new String(data, StandardCharsets.UTF_8);
         } catch (IOException | JacksonException | IllegalArgumentException | NullPointerException e) {
-            throw unavailable("パスワードの保管ファイルを読めません", c);
+            throw unavailable("The file with the stored passwords cannot be read", c);
         }
     }
 
@@ -70,7 +70,7 @@ public final class Vault {
 
     private static String id(String connection, Use use) { return connection + "/" + use.key(); }
 
-    /** 復号では、結び付けた内容が違えば null。 */
+    /** When decrypting, returns null if the content bound to the password differs. */
     private static byte[] crypt(int mode, Key key, byte[] nonce, ConnectionConfig c, Use use, byte[] input) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");

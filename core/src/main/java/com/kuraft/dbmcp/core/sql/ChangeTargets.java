@@ -7,20 +7,20 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 変更のSQLから、何が変わるかを先に調べるための部品を取り出す。判定ではなく補助なので、読めない書き方では null にする。
+ * Takes the parts out of a change that are needed to find out beforehand what it affects. This is an aid and not a decision, so forms it cannot read give null.
  *
- * @param matched 変わる行を読むSELECT。UPDATEとDELETEだけで作れる。
- * @param emptied TRUNCATEとDROPで中身が消える表の名前。書いてあるまま。消える表がなければ空、名前だけでは分からなければ null。
+ * @param matched the SELECT that reads the affected rows. Only for UPDATE and DELETE.
+ * @param emptied the names of the tables that TRUNCATE or DROP empties, as written. Empty if there are none, null if the names alone do not tell.
  */
 public record ChangeTargets(MatchedRows matched, List<String> emptied) {
-    /** parameters は、もとのSQLの何番目の ? を使うか（0から）。joined は、ほかの表と組み合わせていること。 */
+    /** parameters says which ? of the original SQL to use (from 0). joined means that other tables are involved. */
     public record MatchedRows(String sql, List<Integer> parameters, boolean joined) {}
 
     private static final ChangeTargets NOTHING = new ChangeTargets(null, null);
-    /** 並び順で変わる行が決まる書き方。SELECTで読んだ行と、変わる行が同じとは限らない。 */
+    /** Forms where the order decides which rows change. The rows that a SELECT reads may not be the ones that change. */
     private static final Set<String> LIMITS = Set.of("LIMIT", "FETCH", "TOP", "CURRENT");
 
-    /** 方言の読み方がいくつもあるときは、どの読み方でも同じになったものだけを返す。 */
+    /** If the dialect allows several readings, returns only what is the same in all of them. */
     public static ChangeTargets read(String sql, Dialect dialect) {
         ChangeTargets first = null;
         for (Reading reading : dialect.readings(sql)) {
@@ -62,17 +62,17 @@ public record ChangeTargets(MatchedRows matched, List<String> emptied) {
 
         private boolean is(int i, String word) { return i < t.size() && t.get(i).is(word); }
 
-        /** from から end までの、かっこの外にある最初の単語の位置。なければ end。 */
+        /** The position of the first of these words outside parentheses, between from and end. If there is none, end. */
         private int find(int from, int end, Set<String> words) {
             for (int i = from; i < end; i++)
                 if (t.get(i).depth() == 0 && t.get(i).type() == Type.WORD && words.contains(t.get(i).text())) return i;
             return end;
         }
 
-        /** from から end の手前までの、もとのSQL。 */
+        /** The original SQL from from up to, but not including, end. */
         private String text(int from, int end) { return from >= end ? "" : sql.substring(t.get(from).start(), t.get(end - 1).end()); }
 
-        // ---- 変わる行 ----
+        // ---- Affected rows ----
 
         private MatchedRows matched(int verb) {
             int end = find(verb, t.size(), Set.of("RETURNING"));
@@ -81,7 +81,7 @@ public record ChangeTargets(MatchedRows matched, List<String> emptied) {
             int target, targetEnd, others, othersEnd;
             int where = find(verb, end, Set.of("WHERE"));
             if (update) {
-                target = is(verb + 1, "OR") ? verb + 3 : verb + 1; // SQLiteの UPDATE OR IGNORE
+                target = is(verb + 1, "OR") ? verb + 3 : verb + 1; // SQLite's UPDATE OR IGNORE
                 targetEnd = find(target, end, Set.of("SET"));
                 if (targetEnd == end) return null;
                 others = from(targetEnd, where);
@@ -100,12 +100,12 @@ public record ChangeTargets(MatchedRows matched, List<String> emptied) {
             b.append(b.isEmpty() ? "SELECT " : " SELECT ").append(joined ? reference(target, targetEnd) + ".*" : "*").append(" FROM ").append(text(target, targetEnd));
             if (joined) b.append(", ").append(text(others + 1, othersEnd));
             if (where < end) b.append(' ').append(text(where, end));
-            // SETの中の ? だけを飛ばす。順番は変わらない。
+            // Skip only the ? inside SET. The order does not change.
             int number = 0;
             for (int i = 0; i < end; i++) {
                 if (!t.get(i).symbol('?')) continue;
                 if (i + 1 < t.size() && t.get(i + 1).symbol('?') && t.get(i + 1).start() == t.get(i).end()) {
-                    i++; // ?? は、PostgreSQLの演算子の ? を表す
+                    i++; // ?? stands for ? in a PostgreSQL operator
                     continue;
                 }
                 if (!update || i < targetEnd || i >= others) parameters.add(number);
@@ -114,18 +114,18 @@ public record ChangeTargets(MatchedRows matched, List<String> emptied) {
             return new MatchedRows(b.toString(), parameters, joined);
         }
 
-        /** ?1 や :id のように、番号や名前の付いたパラメータがあるか。書いた順に渡すとは限らないので、一部だけを抜き出せない。 */
+        /** Whether there are numbered or named parameters, such as ?1 or :id. They may not be passed in the order written, so it is not possible to pick out some of them. */
         private boolean labelsParameters() {
             for (int i = 0; i < t.size(); i++) {
                 if (t.get(i).type() == Type.WORD && sql.charAt(t.get(i).start()) == '$') return true;
                 if (i + 1 == t.size() || t.get(i + 1).type() != Type.WORD || t.get(i + 1).start() != t.get(i).end()) continue;
-                boolean cast = i > 0 && t.get(i - 1).symbol(':') && t.get(i - 1).end() == t.get(i).start(); // PostgreSQLの ::
+                boolean cast = i > 0 && t.get(i - 1).symbol(':') && t.get(i - 1).end() == t.get(i).start(); // PostgreSQL's ::
                 if (t.get(i).symbol('?') || t.get(i).symbol('@') || t.get(i).symbol(':') && !cast) return true;
             }
             return false;
         }
 
-        /** UPDATE … SET … の後ろの FROM。IS DISTINCT FROM の FROM は違う。 */
+        /** The FROM after UPDATE … SET …. The FROM in IS DISTINCT FROM is not it. */
         private int from(int set, int end) {
             int i = set;
             do i = find(i + 1, end, Set.of("FROM")); while (i < end && t.get(i - 1).is("DISTINCT"));
@@ -137,16 +137,16 @@ public record ChangeTargets(MatchedRows matched, List<String> emptied) {
             return true;
         }
 
-        /** 別名か、スキーマを除いた表の名前。 */
+        /** The alias, or the name of the table without the schema. */
         private String reference(int from, int end) {
             int last = end - 1;
             if (t.get(last).symbol('*')) last--;
             return text(last, last + 1);
         }
 
-        // ---- 消える表 ----
+        // ---- Emptied tables ----
 
-        /** DROPの後ろの種類で決める。名前を書かずに表を消すものは、名前が分からない。 */
+        /** Decides by the kind after DROP. For anything that drops tables without naming them, the names are not known. */
         private List<String> dropped() {
             if (t.size() < 2) return null;
             return switch (t.get(1).text()) {
@@ -156,7 +156,7 @@ public record ChangeTargets(MatchedRows matched, List<String> emptied) {
             };
         }
 
-        /** カンマで並んだ名前。後ろの CASCADE などは除く。 */
+        /** Names separated by commas, without what follows, such as CASCADE. */
         private List<String> names(int from) {
             List<String> r = new ArrayList<>();
             int end = find(from, t.size(), Set.of("CASCADE", "RESTRICT", "RESTART", "CONTINUE", "PURGE"));
@@ -169,7 +169,7 @@ public record ChangeTargets(MatchedRows matched, List<String> emptied) {
             return List.copyOf(r);
         }
 
-        /** 名前と . が交互に並ぶ形か。 */
+        /** Whether names and dots alternate. */
         private boolean name(int from, int end) {
             if ((end - from) % 2 == 0 || end <= from) return false;
             for (int i = from; i < end; i++)

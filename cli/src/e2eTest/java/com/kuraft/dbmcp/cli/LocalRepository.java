@@ -8,8 +8,8 @@ import java.util.HexFormat;
 import java.util.Set;
 
 /**
- * ビルドが用意したjarから組む、試験用のMavenのリポジトリ。試験のたびにMaven Centralへ取りに行くと、回数の制限にかかるため。
- * 説明ファイル（POM）は、要る項目だけを書いた試験用のもの。
+ * A Maven repository for the tests, made from the jars that the build prepared. Going to Maven Central in every test would run into its request limit.
+ * The description files (POM) are made for the tests and hold only the items that are needed.
  */
 final class LocalRepository {
     private LocalRepository() {}
@@ -26,7 +26,7 @@ final class LocalRepository {
     private static void put(Path repository, String group, String artifact, String version, Iterable<String> needs) throws Exception {
         String name = artifact + "-" + version;
         Path jar = TestDb.jars().stream().filter(p -> p.getFileName().toString().equals(name + ".jar")).findFirst()
-                .orElseThrow(() -> new AssertionError(name + ".jar がない。gradle/libs.versions.toml の試験用のドライバを Catalog.java と同じ版にする"));
+                .orElseThrow(() -> new AssertionError(name + ".jar is missing. Give the test drivers in gradle/libs.versions.toml the same versions as in Catalog.java"));
         StringBuilder dependencies = new StringBuilder(dependency("none", "optional-part", "1", "<optional>true</optional>"));
         for (String n : needs) {
             String[] at = n.split(":");

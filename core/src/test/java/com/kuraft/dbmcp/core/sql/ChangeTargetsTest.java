@@ -32,7 +32,7 @@ class ChangeTargetsTest {
             assertNull(ChangeTargets.read(sql, POSTGRESQL).matched(), sql);
         for (String sql : List.of("UPDATE t SET a = ?2 WHERE b = ?1", "UPDATE t SET a = :a WHERE b = :b", "DELETE FROM t WHERE b = @b", "DELETE FROM t WHERE b = $b"))
             assertNull(ChangeTargets.read(sql, SQLITE).matched(), sql);
-        assertNull(ChangeTargets.read("DELETE FROM t WHERE a = '\\' AND b = '", MYSQL).matched(), "読み方が1つに決まらない");
+        assertNull(ChangeTargets.read("DELETE FROM t WHERE a = '\\' AND b = '", MYSQL).matched(), "there is more than one reading");
     }
 
     @Test void namesTheTablesThatWillBeEmptied() {

@@ -14,54 +14,54 @@ import java.util.Set;
 import java.util.TreeSet;
 
 final class PostgresProfile extends Profile {
-    /** 自分と、所属するすべてのロール。NOINHERITでも SET ROLE で使えるので、1つずつ調べる。 */
+    /** The account and every role it belongs to. SET ROLE makes a role usable even with NOINHERIT, so each one is checked. */
     private static final String ME = "WITH me AS (SELECT oid, rolname, rolsuper, rolcreaterole, rolcreatedb, rolreplication"
             + " FROM pg_catalog.pg_roles r WHERE pg_catalog.pg_has_role(current_user, r.oid, 'MEMBER')) ";
     private static final String USER_SCHEMA = "n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp)'";
 
     private static final String[][] CHECKS = {
-        {"所属するロールに強い権限があります",
+        {"It belongs to a role with strong permissions",
             "SELECT rolname || concat(CASE WHEN rolsuper THEN ' SUPERUSER' END, CASE WHEN rolcreaterole THEN ' CREATEROLE' END,"
             + " CASE WHEN rolcreatedb THEN ' CREATEDB' END, CASE WHEN rolreplication THEN ' REPLICATION' END)"
             + " FROM me WHERE rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication"},
-        {"書き込める組み込みのロールに所属しています",
+        {"It belongs to a built-in role that can write",
             "SELECT rolname FROM me WHERE rolname IN ('pg_write_all_data', 'pg_write_server_files', 'pg_execute_server_program',"
             + " 'pg_maintain', 'pg_create_subscription', 'pg_database_owner', 'pg_signal_backend')"},
-        {"表に書き込めます",
+        {"It can write to tables",
             "SELECT n.nspname || '.' || c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
             + " WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND " + USER_SCHEMA + " AND EXISTS (SELECT 1 FROM me WHERE"
             + " pg_catalog.has_table_privilege(me.oid, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER')"
             + " OR pg_catalog.has_any_column_privilege(me.oid, c.oid, 'INSERT, UPDATE'))"},
-        {"連番を進められます",
-            // CASEで順を決めないと、連番でないものを調べて失敗することがある。
+        {"It can advance sequences",
+            // Without CASE to fix the order, this can fail by checking something that is not a sequence.
             "SELECT n.nspname || '.' || c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
             + " WHERE c.relkind = 'S' AND " + USER_SCHEMA + " AND EXISTS (SELECT 1 FROM me WHERE CASE WHEN c.relkind = 'S' THEN"
             + " pg_catalog.has_sequence_privilege(me.oid, c.oid, 'USAGE, UPDATE') ELSE false END)"},
-        {"表などを所有しています",
+        {"It owns tables or similar objects",
             "SELECT n.nspname || '.' || c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
             + " WHERE " + USER_SCHEMA + " AND c.relowner IN (SELECT oid FROM me)"},
-        {"関数を所有しています",
+        {"It owns functions",
             "SELECT n.nspname || '.' || p.proname FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace"
             + " WHERE " + USER_SCHEMA + " AND p.proowner IN (SELECT oid FROM me)"},
-        {"スキーマに表を作れます",
+        {"It can create tables in a schema",
             "SELECT n.nspname FROM pg_catalog.pg_namespace n WHERE " + USER_SCHEMA + " AND (n.nspowner IN (SELECT oid FROM me)"
             + " OR EXISTS (SELECT 1 FROM me WHERE pg_catalog.has_schema_privilege(me.oid, n.oid, 'CREATE')))"},
-        {"データベースにスキーマを作れます",
+        {"It can create schemas in the database",
             "SELECT d.datname::text FROM pg_catalog.pg_database d WHERE d.datname = current_database() AND (d.datdba IN (SELECT oid FROM me)"
             + " OR EXISTS (SELECT 1 FROM me WHERE pg_catalog.has_database_privilege(me.oid, d.oid, 'CREATE')))"},
     };
 
     @Override Map<String, String> defaults() {
-        // 文字列で渡した値の型を、DBに推測させる。
+        // Lets the database infer the type of values passed as strings.
         return Map.of("stringtype", "unspecified", "ApplicationName", "db-mcp");
     }
 
     @Override void beginReadOnly(Connection c) throws SQLException, Failure {
         c.setReadOnly(true);
         c.setAutoCommit(false);
-        // 文字列の中の \\ の読み方を、本体の判定とそろえる。
+        // Makes the database read \\ in strings the same way as DB MCP's classification does.
         one(c, "SELECT pg_catalog.set_config('standard_conforming_strings', 'on', false)");
-        // SHOWではなくSELECTで確かめる。SELECTの後は SET TRANSACTION READ WRITE が拒否される。
+        // Check with SELECT, not SHOW. After a SELECT, SET TRANSACTION READ WRITE is refused.
         if (!"on".equals(one(c, "SELECT pg_catalog.current_setting('transaction_read_only')"))) throw notReadOnly();
     }
 
@@ -79,7 +79,7 @@ final class PostgresProfile extends Profile {
 
     @Override String lockRows() { return " FOR UPDATE"; }
 
-    /** TRUNCATEとDROPは、CASCADEで広がった先も含めて、表をほかの誰も使えない形でロックする。DROPした表は、一覧から消えている。 */
+    /** TRUNCATE and DROP, including the tables that CASCADE reaches, lock tables so that nobody else can use them. Dropped tables are gone from the catalog. */
     @Override Set<String> emptiedMark(Connection c, String kind) throws SQLException {
         return new TreeSet<>(list(c, "SELECT DISTINCT l.relation::text FROM pg_catalog.pg_locks l LEFT JOIN pg_catalog.pg_class r ON r.oid = l.relation"
                 + " WHERE l.pid = pg_catalog.pg_backend_pid() AND l.locktype = 'relation' AND l.granted AND l.mode = 'AccessExclusiveLock'"
@@ -103,7 +103,7 @@ final class PostgresProfile extends Profile {
         return r;
     }
 
-    /** CASCADEで一緒に消えるものが2つ以上あると、その名前は詳細（DETAIL）にだけ入る。ドライバのクラスは、実行のときにしか見えない。 */
+    /** When CASCADE also drops two or more objects, their names are only in the DETAIL. The driver's classes are visible only at run time. */
     @Override String message(SQLWarning w) {
         try {
             Object server = w.getClass().getMethod("getServerErrorMessage").invoke(w);
@@ -120,7 +120,7 @@ final class PostgresProfile extends Profile {
         }
     }
 
-    /** ドライバは RETURNING * で表の全部の列を返すので、自動で付いた列だけを残す。 */
+    /** For RETURNING *, the driver returns every column of the table, so keep only the generated ones. */
     @Override Map<String, Object> generatedKeys(Connection c, PreparedStatement s, long count) throws SQLException {
         List<Map<String, Object>> columns = new ArrayList<>();
         List<List<Object>> rows = new ArrayList<>();
@@ -147,12 +147,12 @@ final class PostgresProfile extends Profile {
         return m;
     }
 
-    /** superuserなどは、データの変更に見えるSQLの中から、サーバーのファイルやコマンドにも触れる。 */
+    /** A superuser and similar roles can reach files and commands on the server from within SQL that looks like a data change. */
     @Override List<String> checkWriteAccount(Connection c) throws SQLException {
         List<String> r = new ArrayList<>();
         try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery(ME + "SELECT rolname FROM me WHERE rolsuper OR rolname IN"
                 + " ('pg_read_server_files', 'pg_write_server_files', 'pg_execute_server_program') ORDER BY 1 LIMIT 3")) {
-            while (rs.next()) r.add("DBの外のファイルにも触れる強い権限があります: " + rs.getString(1));
+            while (rs.next()) r.add("It has strong permissions that also reach files outside the database: " + rs.getString(1));
         }
         return r;
     }
@@ -173,8 +173,8 @@ final class PostgresProfile extends Profile {
                 }
                 if (hits.isEmpty()) continue;
                 boolean more = hits.size() > 3;
-                findings.add(check[0] + ": " + String.join("、", more ? hits.subList(0, 3) : hits) + (more ? " など" : ""));
-                // 強い権限があれば、残りはすべて当てはまる。
+                findings.add(check[0] + ": " + String.join(", ", more ? hits.subList(0, 3) : hits) + (more ? " and more" : ""));
+                // With strong permissions, all the other checks apply too.
                 if (check == CHECKS[0]) break;
             }
         }

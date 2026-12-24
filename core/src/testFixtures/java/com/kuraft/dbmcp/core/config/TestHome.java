@@ -8,7 +8,7 @@ import com.kuraft.dbmcp.core.worker.TestDb;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** 使い捨ての ~/.db-mcp を作る。 */
+/** Creates a temporary ~/.db-mcp. */
 public final class TestHome {
     public final Home home;
     public final ConfigStore store;
@@ -33,7 +33,7 @@ public final class TestHome {
 
     public void toml(String name, String text) throws Exception { SecureFiles.write(home.connectionConfig(name), text); }
 
-    /** 接続先を書き、パスワードを保管し、承認まで済ませる。 */
+    /** Writes a connection, stores the password and approves the settings. */
     public Entry connection(String name, String driver, String url, String user, String password, String more) throws Exception {
         toml(name, "name = \"" + name + "\"\nenvironment = \"development\"\ndriver = \"" + driver + "\"\nurl = \"" + url + "\"\n[read]\nuser = \"" + user + "\"\n" + more);
         Entry e = store.connection(name);

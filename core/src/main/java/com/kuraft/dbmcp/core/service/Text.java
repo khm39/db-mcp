@@ -1,6 +1,6 @@
 package com.kuraft.dbmcp.core.service;
 
-/** 人やAIに見せる文字列の整え方。 */
+/** Formats text to show to people and the AI. */
 final class Text {
     private Text() {}
 
@@ -9,7 +9,9 @@ final class Text {
         return s.substring(0, Character.isHighSurrogate(s.charAt(max - 1)) ? max - 1 : max) + "…";
     }
 
-    /** フォームに出す1行。改行や、表示の向きを変える文字などで見た目をごまかせないようにする。 */
+    static String rows(long n) { return n + (n == 1 ? " row" : " rows"); }
+
+    /** One line for the form. Keeps line breaks, characters that change the text direction and the like from faking what the form shows. */
     static String oneLine(String s, int columns) {
         StringBuilder b = new StringBuilder();
         int width = 0;

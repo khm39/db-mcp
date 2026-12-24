@@ -5,29 +5,29 @@ import java.io.IOException;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** DB MCP を登録できるアプリ。 */
+/** An app that DB MCP can be registered with. */
 interface App {
-    /** 画面に出す名前。 */
+    /** The name to show on the screen. */
     String label();
 
-    /** このPCで使っていそうか。 */
+    /** Whether this PC seems to use it. */
     boolean present();
 
     Registration registration() throws IOException, UnusableException;
 
-    /** OTHER は、同じ名前で別のサーバーが登録されている。 */
+    /** OTHER means that another server is registered under the same name. */
     enum Registration { MISSING, OK, OTHER }
 
-    /** 登録に足りないもの。調べるだけで、apply を呼ぶまで何も書かない。 */
+    /** What is missing for the registration. Only checks, and writes nothing until apply is called. */
     Plan install() throws IOException, UnusableException;
 
-    /** 外すもの。 */
+    /** What to remove. */
     Plan remove() throws IOException, UnusableException;
 
-    /** 登録はできていても、知っておくべきこと。 */
+    /** What the user should know even if the registration is complete. */
     List<String> advice() throws IOException;
 
-    /** 人に見せる変更点と、それを行う処理。変更点がなければ、することもない。 */
+    /** The changes to show to the user, and the work that makes them. If there are no changes, there is nothing to do. */
     record Plan(List<String> steps, Work work) {
         interface Work { void run(Consumer<String> out) throws IOException; }
 

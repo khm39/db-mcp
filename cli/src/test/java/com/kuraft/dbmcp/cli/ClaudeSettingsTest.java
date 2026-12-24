@@ -71,7 +71,7 @@ class ClaudeSettingsTest {
     }
 
     @Test void refusesShapesItDoesNotKnow() {
-        for (String bad : new String[] {"{\"a\":", "[]", "{\"permissions\":[]}", "{\"permissions\":{\"deny\":\"x\"}}", "{\"hooks\":{\"PreToolUse\":{}}}", "{ // コメント\n}"})
+        for (String bad : new String[] {"{\"a\":", "[]", "{\"permissions\":[]}", "{\"permissions\":{\"deny\":\"x\"}}", "{\"hooks\":{\"PreToolUse\":{}}}", "{ // comment\n}"})
             assertThrows(JsonFile.UnusableException.class, () -> added(bad), bad);
     }
 }

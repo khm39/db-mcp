@@ -28,7 +28,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-/** DBを変えないツール。どの試験もDBと設定を変えないので、1つのサーバーを使い回す。 */
+/** The tools that do not change a database. No test changes the databases or settings, so they share one server. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Execution(ExecutionMode.SAME_THREAD)
 class ReadToolsE2eTest {
@@ -57,7 +57,7 @@ class ReadToolsE2eTest {
     @AfterEach void nobodyWasAsked() {
         int asked = server.forms.size();
         server.forms.clear();
-        assertEquals(0, asked, "確認なしで読める接続先では、フォームを出さない");
+        assertEquals(0, asked, "no form appears on connections that allow reading without confirmation");
     }
 
     @Test void toolsDescribeThemselves() {
@@ -65,7 +65,7 @@ class ReadToolsE2eTest {
         List<Tool> tools = server.client.listTools().tools();
         assertEquals(15, tools.size());
         for (Tool t : tools) {
-            if (t.name().equals("sync_session")) continue; // フック専用
+            if (t.name().equals("sync_session")) continue; // Only for hooks
             assertEquals(!t.name().endsWith("_change"), t.annotations().readOnlyHint(), t.name());
             assertEquals(t.name().equals("execute_sql_change"), t.annotations().destructiveHint(), t.name());
             assertTrue(t.description().length() > 60, t.name());
@@ -134,23 +134,23 @@ class ReadToolsE2eTest {
 
     @Test void aiCanStopARunningQuery() throws Exception {
         Running slow = server.start("execute_sql_query", arguments("connectionId", "dev-pg", "queryText", "SELECT pg_sleep(60)"));
-        Await.until("SQLが始まる", () -> !server.runningQueries("dev-pg").isEmpty());
+        Await.until("the SQL starts", () -> !server.runningQueries("dev-pg").isEmpty());
         Object id = server.runningQueries("dev-pg").getFirst().get("sessionId");
         assertEquals(true, server.ok("cancel_sql_query", arguments("sessionId", id)).get("stopped"));
         assertTrue(slow.text().startsWith("CANCELLED"), slow.text());
     }
 
-    /** Escを押すと、答えを返さずにすぐ止まる。 */
+    /** Pressing Esc stops it at once without a reply. */
     @Test void escapeStopsARunningQuery() throws Exception {
         int before = home.log("dev-pg").size();
         Running slow = server.start("execute_sql_query", arguments("connectionId", "dev-pg", "queryText", "SELECT pg_sleep(60)"));
-        Await.until("SQLが始まる", () -> !server.runningQueries("dev-pg").isEmpty());
+        Await.until("the SQL starts", () -> !server.runningQueries("dev-pg").isEmpty());
         slow.cancel();
-        Await.until("止まったことを記録する", () -> home.log("dev-pg").stream().skip(before).anyMatch(r -> r.get("sql") != null && r.get("sql").toString().contains("pg_sleep")));
+        Await.until("the stop is recorded", () -> home.log("dev-pg").stream().skip(before).anyMatch(r -> r.get("sql") != null && r.get("sql").toString().contains("pg_sleep")));
         Map<String, Object> r = home.log("dev-pg").stream().skip(before).filter(x -> x.get("sql") != null && x.get("sql").toString().contains("pg_sleep")).findFirst().orElseThrow();
         assertEquals("CANCELLED", r.get("error"), r.toString());
         assertEquals(true, r.get("cancelRequested"), r.toString());
         server.query("dev-pg", "SELECT 1");
-        assertFalse(slow.answered(), "中断した依頼には、答えを返さない");
+        assertFalse(slow.answered(), "an interrupted request gets no reply");
     }
 }

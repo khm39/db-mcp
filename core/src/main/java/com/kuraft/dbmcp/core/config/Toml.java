@@ -13,7 +13,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.dataformat.toml.TomlMapper;
 
-/** TOMLの1つの表を読む。間違いは例外にせず、problems に集める。 */
+/** Reads one TOML table. Collects mistakes in problems instead of throwing exceptions. */
 final class Toml {
     private static final TomlMapper MAPPER = TomlMapper.builder().build();
 
@@ -32,16 +32,16 @@ final class Toml {
         try {
             values = MAPPER.readValue(Files.readAllBytes(file), new TypeReference<Map<String, Object>>() {});
         } catch (JacksonException e) {
-            problems.add("TOMLとして読めません（" + e.getLocation().getLineNr() + "行目）");
+            problems.add("This is not valid TOML (line " + e.getLocation().getLineNr() + ")");
         } catch (IOException e) {
-            problems.add("ファイルを読めません");
+            problems.add("The file cannot be read");
         }
         return new Toml(values == null ? Map.of() : values, "", problems);
     }
 
     void allow(String... keys) {
         for (String k : values.keySet())
-            if (!Arrays.asList(keys).contains(k)) problems.add("知らない項目です: " + path + k);
+            if (!Arrays.asList(keys).contains(k)) problems.add("Unknown item: " + path + k);
     }
 
     boolean has(String key) { return values.containsKey(key); }
@@ -50,15 +50,15 @@ final class Toml {
         Object v = values.get(key);
         if (v == null) return fallback;
         if (v instanceof String s && !s.isBlank()) return s;
-        problems.add(path + key + " には文字列を書いてください");
+        problems.add(path + key + " must be a string");
         return fallback;
     }
 
-    /** ユーザー名のように、空でもよい文字列。 */
+    /** A string that may be empty, such as a user name. */
     String textOrEmpty(String key) { return "".equals(values.get(key)) ? "" : text(key, ""); }
 
     String required(String key) {
-        if (!has(key)) problems.add("必要な項目がありません: " + path + key);
+        if (!has(key)) problems.add("A required item is missing: " + path + key);
         return text(key, "");
     }
 
@@ -66,7 +66,7 @@ final class Toml {
         Object v = values.get(key);
         if (v == null) return fallback;
         if (v instanceof Boolean b) return b;
-        problems.add(path + key + " には true か false を書いてください");
+        problems.add(path + key + " must be true or false");
         return fallback;
     }
 
@@ -74,7 +74,7 @@ final class Toml {
         Object v = values.get(key);
         if (v == null) return fallback;
         if (v instanceof Integer n && n >= min && n <= max) return n;
-        problems.add(path + key + " には " + min + " から " + max + " までの整数を書いてください");
+        problems.add(path + key + " must be an integer from " + min + " to " + max);
         return fallback;
     }
 
@@ -83,7 +83,7 @@ final class Toml {
         if (s == null) return fallback;
         for (E e : type.getEnumConstants())
             if (e.name().toLowerCase(Locale.ROOT).equals(s)) return e;
-        problems.add(path + key + " に使える値は " + String.join("、", Arrays.stream(type.getEnumConstants()).map(e -> e.name().toLowerCase(Locale.ROOT)).toList()) + " です");
+        problems.add(path + key + " must be one of " + String.join(", ", Arrays.stream(type.getEnumConstants()).map(e -> e.name().toLowerCase(Locale.ROOT)).toList()));
         return fallback;
     }
 
@@ -91,14 +91,14 @@ final class Toml {
         Object v = values.get(key);
         if (v == null) return List.of();
         if (v instanceof List<?> l && !l.isEmpty() && l.stream().allMatch(x -> x instanceof String)) return l.stream().map(String.class::cast).toList();
-        problems.add(path + key + " には文字列の並びを書いてください");
+        problems.add(path + key + " must be a list of strings");
         return List.of();
     }
 
     Toml table(String key) {
         Object v = values.get(key);
         if (v instanceof Map<?, ?> m) return new Toml(cast(m), path + key + ".", problems);
-        if (v != null) problems.add("[" + path + key + "] の書き方が違います");
+        if (v != null) problems.add("[" + path + key + "] is not written correctly");
         return new Toml(Map.of(), path + key + ".", problems);
     }
 
@@ -107,15 +107,15 @@ final class Toml {
         if (values.get(key) instanceof List<?> l)
             for (Object o : l)
                 if (o instanceof Map<?, ?> m) r.add(new Toml(cast(m), path + key + ".", problems));
-        if (r.isEmpty()) problems.add("必要な項目がありません: [[" + path + key + "]]");
+        if (r.isEmpty()) problems.add("A required item is missing: [[" + path + key + "]]");
         return r;
     }
 
-    /** 値をすべて文字列にした、名前と値の並び。 */
+    /** Names and values, with all values as strings. */
     Map<String, String> strings() {
         Map<String, String> r = new LinkedHashMap<>();
         values.forEach((k, v) -> {
-            if (v instanceof Map || v instanceof List) problems.add(path + k + " には1つの値を書いてください");
+            if (v instanceof Map || v instanceof List) problems.add(path + k + " must be a single value");
             else r.put(k, String.valueOf(v));
         });
         return r;
@@ -126,7 +126,7 @@ final class Toml {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> cast(Map<?, ?> m) { return (Map<String, Object>) m; }
 
-    /** 文字列を、TOMLの引用符付きの形にする。 */
+    /** Turns a string into a quoted TOML string. */
     static String quote(String s) {
         StringBuilder b = new StringBuilder("\"");
         for (char c : s.toCharArray()) {

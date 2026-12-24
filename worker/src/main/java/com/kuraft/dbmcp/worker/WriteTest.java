@@ -12,7 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** 使い捨ての表で、書き込みの拒否、取り消し、準備だけの検査を試す。 */
+/** Uses a temporary table to try refused writes, rollbacks and checks that only prepare the SQL. */
 final class WriteTest {
     private WriteTest() {}
 
@@ -26,7 +26,7 @@ final class WriteTest {
                 r.put("rows", count(c, table));
             }
             case "visible" -> r.put("rows", count(c, table));
-            // 書き込めてはいけないアカウントで、表への変更と、表を作ることを試す。
+            // With the account that must not be able to write, tries to change the table and to create one.
             case "refused" -> {
                 r.put("insert", attempt(c, "INSERT INTO " + table + " VALUES (2)"));
                 r.put("update", attempt(c, "UPDATE " + table + " SET id = 3"));
@@ -35,7 +35,7 @@ final class WriteTest {
                 if (create == null) attempt(c, "DROP TABLE " + table + "x");
                 r.put("create", create);
             }
-            // 使い捨ての表のほかに、権限を直接もらっている表がないか。調べられない製品では null。
+            // Whether the account was directly given permission to write to any table besides the temporary one. Null for products where this cannot be checked.
             case "privileges" -> r.put("writable", writable(c));
             case "rollback" -> {
                 c.setAutoCommit(false);
@@ -50,14 +50,14 @@ final class WriteTest {
                     try {
                         s.getParameterMetaData();
                     } catch (SQLException ignored) {
-                        // 情報を返せないだけなら、試験は続けられる。
+                        // The test can go on even if the information is not available.
                     }
                 }
                 r.put("rows", count(c, table));
                 r.put("badColumn", prepareError(c, "SELECT db_mcp_no_such_column FROM " + table));
             }
             case "drop" -> update(c, "DROP TABLE " + table);
-            default -> throw new Failure("DRIVER_FAILED", "知らない手順です: " + step);
+            default -> throw new Failure("DRIVER_FAILED", "Unknown step: " + step);
         }
         return r;
     }
@@ -87,7 +87,7 @@ final class WriteTest {
         }
     }
 
-    /** 拒否されたらその理由、通ってしまったら null。 */
+    /** The reason if it was refused, or null if it succeeded. */
     private static String attempt(Connection c, String sql) {
         try {
             update(c, sql);

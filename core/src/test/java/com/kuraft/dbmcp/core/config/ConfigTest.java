@@ -73,8 +73,8 @@ class ConfigTest {
         assertEquals(ErrorCode.CONFIG_CHANGED, code(() -> approvals.check(t.key, first)));
         approvals.approve(t.key, first);
         approvals.check(t.key, t.store.connection("a"));
-        // 書き方だけの違いは、同じ設定として扱う
-        t.toml("a", "# メモ\n" + BASE + "\n[read]\nuser = 'sa'\n");
+        // Differences in notation alone count as the same settings
+        t.toml("a", "# a note\n" + BASE + "\n[read]\nuser = 'sa'\n");
         approvals.check(t.key, t.store.connection("a"));
         for (String changed : List.of(BASE.replace("mem:a", "mem:b") + "[read]\nuser = \"sa\"\n", BASE + "[read]\nuser = \"x\"\n",
                 BASE + "[read]\nuser = \"sa\"\nallow_unverified = true\n", BASE + "[read]\nuser = \"sa\"\n[permissions]\nchange = \"allow\"\n",
@@ -84,11 +84,11 @@ class ConfigTest {
         }
         t.toml("a", BASE + "[read]\nuser = \"sa\"\n[permissions]\nchange = \"allow\"\n");
         assertEquals(List.of("  permissions.change: deny → allow"), approvals.differences(t.key, t.store.connection("a")));
-        // ほかの鍵で作った印は使えない
+        // A mark made with another key does not count
         Key other = Key.loadOrCreate(dir.resolve("other"));
         approvals.approve(other, t.store.connection("a"));
         assertEquals(ErrorCode.CONFIG_CHANGED, code(() -> approvals.check(t.key, t.store.connection("a"))));
-        // ドライバの中身が変わっても止まる
+        // It also stops if the content of the driver changes
         approvals.approve(t.key, t.store.connection("a"));
         t.driver(TestDb.PG, "h2");
         assertEquals(ErrorCode.CONFIG_CHANGED, code(() -> approvals.check(t.key, t.store.connection("a"))));
@@ -117,7 +117,7 @@ class ConfigTest {
         assertFalse(Files.readString(t.home.vault()).contains("pass"));
         assertEquals(ErrorCode.SECRET_UNAVAILABLE, code(() -> vault.get(t.key, c, Use.WRITE)));
         Files.writeString(t.home.vault(), Files.readString(t.home.vault()).replace("a/read", "a/write"));
-        assertEquals(ErrorCode.SECRET_UNAVAILABLE, code(() -> vault.get(t.key, c, Use.WRITE)), "用途の入れ替え");
+        assertEquals(ErrorCode.SECRET_UNAVAILABLE, code(() -> vault.get(t.key, c, Use.WRITE)), "swapping the purpose");
         vault.put(t.key, c, Use.READ, "x".toCharArray());
         for (String changed : List.of(BASE.replace("mem:a", "mem:evil") + "[read]\nuser = \"sa\"\n", BASE + "[read]\nuser = \"sb\"\n")) {
             t.toml("a", changed);

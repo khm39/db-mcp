@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
-/** 接続先と用途ごとに、ドライバ用プロセスを1つずつ持つ。 */
+/** Keeps one driver process for each connection and purpose. */
 public final class WorkerPool implements AutoCloseable {
     private static final Duration IDLE = Duration.ofMinutes(5);
 
@@ -37,7 +37,7 @@ public final class WorkerPool implements AutoCloseable {
         int users;
     }
 
-    /** 動いているプロセス。使うのをやめると決めても、実行中の依頼が終わるまでは閉じない。 */
+    /** A running process. Even once it is no longer to be used, it is not closed until the running requests are done. */
     private static final class Worker {
         final WorkerProcess process;
         final String fingerprint;
@@ -49,7 +49,7 @@ public final class WorkerPool implements AutoCloseable {
             this.fingerprint = fingerprint;
         }
 
-        /** 使い始める。もう使えなければ false。 */
+        /** Starts using it. False if it can no longer be used. */
         synchronized boolean enter() {
             if (retired || !process.isAlive()) return false;
             users++;
@@ -83,16 +83,16 @@ public final class WorkerPool implements AutoCloseable {
             slot = slots.computeIfAbsent(e.name() + "/" + use.key(), k -> new Slot());
             slot.users++;
         }
-        // H2のファイルは、1つのプロセスからしか開けない。読み取りと書き込みを同時にしない。
+        // Only one process at a time can open an H2 file, so never read and write at the same time.
         ReentrantLock turn = e.driver().profile().equals("h2") ? turns.computeIfAbsent(e.name(), k -> new ReentrantLock(true)) : null;
         boolean locked = false;
         try {
             if (turn != null && !(locked = turn.tryLock(queueLimit.toMillis(), TimeUnit.MILLISECONDS)))
-                throw new DbmcpException(ErrorCode.BUSY, "順番が回ってきませんでした（" + queueLimit.toSeconds() + "秒）");
+                throw new DbmcpException(ErrorCode.BUSY, "Its turn did not come (" + queueLimit.toSeconds() + " seconds)");
             return run(worker(slot, e, use), work);
         } catch (InterruptedException x) {
             Thread.currentThread().interrupt();
-            throw new DbmcpException(ErrorCode.CANCELLED, "待っている間に止められました");
+            throw new DbmcpException(ErrorCode.CANCELLED, "Stopped while waiting");
         } finally {
             if (locked) turn.unlock();
             synchronized (slots) { slot.users--; }
@@ -103,7 +103,7 @@ public final class WorkerPool implements AutoCloseable {
         try {
             return work.run(worker.process);
         } catch (DbmcpException x) {
-            // パスワードが変わったのかもしれない。プロセスには始めに1回だけ渡すので、次は取り出すところからやり直す。
+            // The password may have changed. A process gets it only once at the start, so next time begin with getting the password again.
             if (x.code == ErrorCode.CONNECTION_FAILED) worker.retire();
             throw x;
         } finally {
@@ -111,7 +111,7 @@ public final class WorkerPool implements AutoCloseable {
         }
     }
 
-    /** 使い始めたものを返す。終わったら leave を呼ぶ。 */
+    /** Returns a process that is already marked as in use. Call leave when done. */
     private Worker worker(Slot slot, Entry e, Use use) throws DbmcpException {
         synchronized (slot) {
             String now = Approvals.fingerprint(e);
@@ -121,7 +121,7 @@ public final class WorkerPool implements AutoCloseable {
                 slot.worker = null;
             }
             Worker started = new Worker(start(e, use), now);
-            if (!started.enter()) throw new DbmcpException(ErrorCode.DRIVER_FAILED, "ドライバ用プロセスが、始めてすぐに終わりました");
+            if (!started.enter()) throw new DbmcpException(ErrorCode.DRIVER_FAILED, "The driver process ended right after it started");
             slot.worker = started;
             return started;
         }

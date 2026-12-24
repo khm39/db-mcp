@@ -11,13 +11,13 @@ import java.util.List;
 import java.util.Map;
 import tools.jackson.databind.node.ObjectNode;
 
-/** Claude Desktop。設定ファイルに登録だけを書く。権限のルールやフックはない。 */
+/** Claude Desktop. Writes only the registration to its settings file. It has no permission rules or hooks. */
 final class ClaudeDesktop implements App {
     private static final String FILE = "claude_desktop_config.json", SERVERS = "mcpServers";
 
     private final Home home;
     private final Program program;
-    /** 登録を書くファイル。Windowsでは複数になることがある。 */
+    /** The files to write the registration to. There can be several on Windows. */
     private final List<Path> files;
 
     ClaudeDesktop(Home home, Program program, List<Path> files) {
@@ -27,8 +27,8 @@ final class ClaudeDesktop implements App {
     }
 
     /**
-     * 設定ファイルの場所。Windowsでは、入れ方と版によって読む場所が違うという報告があるので、あるものすべてに書く。
-     * 読まれないファイルに書いても、害はない。
+     * The locations of the settings file. On Windows, the app is reported to read different places depending on how it was installed and its version,
+     * so this returns every one that exists. Writing to a file that is not read does no harm.
      */
     static List<Path> files(String os, Map<String, String> env, Path userHome) throws IOException {
         if (os.startsWith("Mac")) return List.of(userHome.resolve("Library/Application Support/Claude").resolve(FILE));
@@ -48,7 +48,7 @@ final class ClaudeDesktop implements App {
         return s == null || s.isBlank() ? fallback : Path.of(s);
     }
 
-    /** ストア形式で入れたときのフォルダ。 */
+    /** The folder when the app was installed as a store package. */
     private static List<Path> packages(Path parent) throws IOException {
         List<Path> r = new ArrayList<>();
         if (!Files.isDirectory(parent)) return r;
@@ -62,7 +62,7 @@ final class ClaudeDesktop implements App {
 
     @Override public boolean present() { return files.stream().anyMatch(f -> Files.isDirectory(f.getParent())); }
 
-    /** 1つでも足りなければ、足りないとする。 */
+    /** If even one is missing, the registration counts as missing. */
     @Override public Registration registration() throws IOException, UnusableException {
         Registration all = Registration.OK;
         for (Path f : files) {
@@ -74,16 +74,16 @@ final class ClaudeDesktop implements App {
     }
 
     @Override public Plan install() throws IOException, UnusableException {
-        return plan(Registration.MISSING, "に登録を足す", root -> JsonFile.object(root, SERVERS).set(Program.NAME, program.entry()));
+        return plan(Registration.MISSING, "Add the registration to ", root -> JsonFile.object(root, SERVERS).set(Program.NAME, program.entry()));
     }
 
     @Override public Plan remove() throws IOException, UnusableException {
-        return plan(Registration.OK, "から登録を外す", root -> JsonFile.object(root, SERVERS).remove(Program.NAME));
+        return plan(Registration.OK, "Remove the registration from ", root -> JsonFile.object(root, SERVERS).remove(Program.NAME));
     }
 
     private interface Edit { void apply(ObjectNode root) throws UnusableException; }
 
-    /** 登録が state になっているファイルだけを直す。 */
+    /** Changes only the files whose registration is in this state. */
     private Plan plan(Registration state, String what, Edit edit) throws IOException, UnusableException {
         List<String> steps = new ArrayList<>();
         List<JsonFile> changed = new ArrayList<>();
@@ -95,20 +95,20 @@ final class ClaudeDesktop implements App {
             } catch (UnusableException e) {
                 throw e.in(path);
             }
-            steps.add(home.display(path) + " " + what + "（控えを同じフォルダに取ります）");
+            steps.add(what + home.display(path) + " (keeps a copy in the same folder)");
             changed.add(f);
         }
-        // 開いている間は、アプリが覚えている古い設定で書き戻すことがある。
-        if (!steps.isEmpty()) steps.add("! Claude Desktopが開いていれば、先に終了してください。開いたままだと、書いた設定が消えることがあります");
+        // While it is open, the app can write back the old settings that it remembers.
+        if (!steps.isEmpty()) steps.add("! If Claude Desktop is open, quit it first. If it stays open, the new settings can be lost");
         return new Plan(steps, out -> {
             for (JsonFile f : changed) f.save(out);
         });
     }
 
-    /** リンクなどで、別の場所に見えても同じファイルなら、1回だけ書く。2回目には、自分の書き込みを、ほかのプログラムのものと取り違える。 */
+    /** Files that look different but are the same, for example because of a link, are written only once. The second time, DB MCP would mistake its own change for another program's. */
     private static boolean contains(List<JsonFile> changed, Path path) throws IOException {
         for (JsonFile f : changed) {
-            // まだないファイルは、フォルダが同じなら、書く先も同じになる。
+            // For files that do not exist yet, the same folder means the same file.
             boolean written = Files.exists(f.path) && Files.exists(path);
             Path a = written ? f.path : f.path.getParent(), b = written ? path : path.getParent();
             if (Files.exists(a) && Files.exists(b) && (written || f.path.getFileName().equals(path.getFileName())) && Files.isSameFile(a, b)) return true;
@@ -117,6 +117,6 @@ final class ClaudeDesktop implements App {
     }
 
     @Override public List<String> advice() {
-        return List.of("- Claude Desktopのチャットでは、確認のフォームが出ないことがあります。そのときは、確認が要る操作を実行しません");
+        return List.of("- The chat in Claude Desktop may not show the confirmation form. In that case, DB MCP does not run operations that need confirmation");
     }
 }

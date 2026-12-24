@@ -1,6 +1,6 @@
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
-// 全モジュールに共通の、Javaと試験の設定
+// Java and test settings shared by all modules
 plugins {
     `java-library`
 }
@@ -29,7 +29,7 @@ testing {
 }
 
 tasks.withType<Test>().configureEach {
-    // 日本語の名前のファイルを使う試験があるため
+    // Some tests use files with Japanese names
     environment("LC_ALL", "C.UTF-8")
     testLogging {
         events("failed", "skipped")

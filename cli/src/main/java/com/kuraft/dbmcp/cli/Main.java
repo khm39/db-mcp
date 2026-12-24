@@ -2,7 +2,7 @@ package com.kuraft.dbmcp.cli;
 
 import com.kuraft.dbmcp.core.config.Home;
 
-/** プログラムの入口。 */
+/** The entry point of the program. */
 public final class Main {
     static final String VERSION = "0.3.1";
 

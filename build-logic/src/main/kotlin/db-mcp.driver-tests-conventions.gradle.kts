@@ -1,4 +1,4 @@
-// 本物のJDBCドライバを使う試験があるモジュールの設定。ドライバは試験のクラスパスには入れず、場所だけを渡す
+// For modules whose tests use real JDBC drivers. The drivers are not on the test classpath. The tests only get their locations
 plugins {
     id("db-mcp.java-conventions")
 }

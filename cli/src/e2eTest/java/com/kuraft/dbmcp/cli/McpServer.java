@@ -28,23 +28,23 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import reactor.core.publisher.Mono;
 
-/** 動いている db-mcp serve と、公式SDKのクライアント。Claude Codeの代わりに、ツールを呼んで承認フォームに答える。 */
+/** A running db-mcp serve and a client from the official SDK. Calls tools and answers the confirmation forms in place of Claude Code. */
 final class McpServer implements AutoCloseable {
-    /** 承認フォームへの答え方。 */
+    /** How to answer the confirmation form. */
     enum Reply {
         ONCE, SESSION, DENY,
-        /** フォームの答えではなく、確認そのものを断る。フォームを出さずにこう答えるアプリもある。 */
+        /** Refuses the confirmation itself instead of answering the form. Some apps reply like this without showing the form. */
         DECLINE,
-        /** フォームを閉じる。 */
+        /** Closes the form. */
         CLOSE,
-        /** 答えないまま待たせる。 */
+        /** Keeps it waiting without an answer. */
         IGNORE
     }
 
-    /** AIの呼び出しに付く番号と、フックが知らせる会話の番号。session が null なら、フックは知らせない。 */
+    /** The ID on the AI's call, and the ID of the conversation that the hook reports. If session is null, the hook reports nothing. */
     record Turn(String toolUse, String session) {}
 
-    /** 送った依頼の番号を覚え、中断を知らせられるようにする。 */
+    /** Remembers the IDs of the requests sent, so that an interruption can be reported. */
     private static final class Transport extends StdioClientTransport {
         final Queue<JSONRPCRequest> sent = new ConcurrentLinkedQueue<>();
 
@@ -57,7 +57,7 @@ final class McpServer implements AutoCloseable {
     }
 
     final McpSyncClient client;
-    /** 出た承認フォーム。古い順。 */
+    /** The confirmation forms that appeared, oldest first. */
     final List<ElicitFormRequest> forms = new CopyOnWriteArrayList<>();
     volatile Reply reply = Reply.CLOSE;
     private final CountDownLatch closing = new CountDownLatch(1);
@@ -65,13 +65,13 @@ final class McpServer implements AutoCloseable {
 
     McpServer(UserHome home) { this(home, true); }
 
-    /** forms が false なら、確認のフォームに対応していないアプリになる。 */
+    /** If forms is false, acts as an app that does not support confirmation forms. */
     McpServer(UserHome home, boolean forms) {
-        // 日本語を扱えない環境変数でも、日本語のやりとりが崩れないことを確かめる
+        // Checks that Japanese text survives even if the environment variables do not allow for it
         Map<String, String> environment = new LinkedHashMap<>(home.environment());
         environment.put("LANG", "C");
         transport = new Transport(ServerParameters.builder(home.script().toString()).args("serve").env(environment).build());
-        // 失敗したときに理由が分かるよう、試験の報告に残す
+        // Kept in the test report, so that the reason for a failure can be seen
         transport.setStdErrorHandler(line -> System.err.println("db-mcp serve: " + line));
         var builder = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(60)).initializationTimeout(Duration.ofSeconds(60));
         if (forms) builder.capabilities(ClientCapabilities.builder().elicitation().build()).elicitation(this::answer);
@@ -94,7 +94,7 @@ final class McpServer implements AutoCloseable {
         return new ElicitResult(ElicitResult.Action.ACCEPT, Map.of("decision", r.name().toLowerCase(Locale.ROOT)));
     }
 
-    /** そのフォームで選べる答え。 */
+    /** The answers that the form offers. */
     static List<?> choices(ElicitFormRequest form) {
         Map<?, ?> decision = (Map<?, ?>) ((Map<?, ?>) form.requestedSchema().get("properties")).get("decision");
         return ((List<?>) decision.get("oneOf")).stream().<Object>map(c -> ((Map<?, ?>) c).get("const")).toList();
@@ -116,7 +116,7 @@ final class McpServer implements AutoCloseable {
         return client.callTool(request(tool, arguments, turn));
     }
 
-    /** Claude Codeのフックが送る知らせ。 */
+    /** What the hooks of Claude Code send. */
     void hook(String event, String session, String toolUse) {
         Map<String, Object> a = arguments("event", event, "claudeSessionId", session);
         if (toolUse != null) a.put("toolUseId", toolUse);
@@ -133,10 +133,10 @@ final class McpServer implements AutoCloseable {
 
     Map<String, Object> ok(String tool, Map<String, Object> arguments) { return ok(tool, arguments, null); }
 
-    /** その番号の間違いになることを確かめて、文を返す。 */
+    /** Checks that the call fails with this code, and returns the text. */
     String fails(String code, String tool, Map<String, Object> arguments, Turn turn) {
         CallToolResult r = call(tool, arguments, turn);
-        assertTrue(Boolean.TRUE.equals(r.isError()) && text(r).startsWith(code), () -> code + " のはず。" + tool + " " + arguments + ": " + text(r));
+        assertTrue(Boolean.TRUE.equals(r.isError()) && text(r).startsWith(code), () -> "expected " + code + ". " + tool + " " + arguments + ": " + text(r));
         return text(r);
     }
 
@@ -146,7 +146,7 @@ final class McpServer implements AutoCloseable {
 
     static List<?> rows(Map<String, Object> result) { return (List<?>) result.get("rows"); }
 
-    /** 終わるのを待たない呼び出し。 */
+    /** A call that is not waited for. */
     final class Running {
         private final Object id;
         private final CompletableFuture<CallToolResult> result;
@@ -156,7 +156,7 @@ final class McpServer implements AutoCloseable {
             this.result = result;
         }
 
-        /** 利用者がEscを押したことを知らせる。 */
+        /** Reports that the user pressed Esc. */
         void cancel() {
             transport.sendMessage(new JSONRPCNotification("notifications/cancelled", Map.of("requestId", id, "reason", "Esc"))).block();
         }
@@ -176,11 +176,11 @@ final class McpServer implements AutoCloseable {
                 result.completeExceptionally(e);
             }
         });
-        Await.until("依頼を送る", () -> !transport.sent.isEmpty());
+        Await.until("the request is sent", () -> !transport.sent.isEmpty());
         return new Running(transport.sent.element().id(), result);
     }
 
-    /** その接続先で実行中のSQL。 */
+    /** The SQL running on the connection. */
     List<Map<?, ?>> runningQueries(String connection) {
         List<?> all = (List<?>) ok("list_recent_sql_queries", arguments("connectionId", connection)).get("queries");
         return all.stream().<Map<?, ?>>map(q -> (Map<?, ?>) q).filter(q -> "running".equals(q.get("status"))).toList();

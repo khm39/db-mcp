@@ -1,4 +1,4 @@
--- 初期化のクライアントは、そのままだとlatin1で読む
+-- Without this, the client that runs this script reads it as latin1
 SET NAMES utf8mb4;
 SET GLOBAL log_bin_trust_function_creators = 1;
 CREATE DATABASE shop CHARACTER SET utf8mb4;

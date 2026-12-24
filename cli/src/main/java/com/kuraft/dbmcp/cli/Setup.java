@@ -14,9 +14,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** db-mcp setup。プログラムを ~/.db-mcp に置き、選んだアプリに登録する。 */
+/** db-mcp setup. Installs the program in ~/.db-mcp and registers it with the chosen apps. */
 final class Setup {
-    /** 登録先。other は、設定を画面に出すだけで、どこにも書かない。 */
+    /** Where to register. other only prints the settings and writes nothing. */
     enum Client {
         CLAUDE_CODE("claude-code"), CLAUDE_DESKTOP("claude-desktop"), OTHER("other");
 
@@ -24,13 +24,13 @@ final class Setup {
 
         Client(String key) { this.key = key; }
 
-        /** 引数で使う名前。 */
+        /** The name used in arguments. */
         @Override public String toString() { return key; }
     }
 
     private final Home home;
     private final Program program;
-    /** 設定を直接書けるアプリ。 */
+    /** The apps whose settings DB MCP can write directly. */
     private final Map<Client, App> apps = new EnumMap<>(Client.class);
 
     Setup(Home home, Map<String, String> env, Path userHome, Path runningJar) throws IOException {
@@ -40,21 +40,21 @@ final class Setup {
         apps.put(Client.CLAUDE_DESKTOP, new ClaudeDesktop(home, program, ClaudeDesktop.files(System.getProperty("os.name"), env, userHome)));
     }
 
-    // ---- 確認 ----
+    // ---- Checking ----
 
-    /** 足りないものがなければ true。何も書かない。clients が空なら、登録済みのアプリだけを調べる。 */
+    /** True if nothing is missing. Writes nothing. If clients is empty, checks only the apps that are registered. */
     boolean check(Set<Client> clients, Consumer<String> out) throws IOException {
         boolean ok = program.installed();
-        out.accept(ok ? "✓ プログラムは " + home.display(home.root()) + " にあります" : "✗ プログラムが " + home.display(home.root()) + " に入っていません");
+        out.accept(ok ? "✓ The program is in " + home.display(home.root()) : "✗ The program is not installed in " + home.display(home.root()));
         boolean any = false;
         for (Map.Entry<Client, App> e : apps.entrySet()) {
             if (!clients.isEmpty() && !clients.contains(e.getKey())) continue;
             App app = e.getValue();
             try {
                 Registration r = app.registration();
-                // 登録だけがなく、ルールやほかのファイルの登録が残っていれば、途中で止まった設定として知らせる。
+                // If only the registration is missing but rules or registrations in other files remain, report it as a setup that stopped partway.
                 if (r == Registration.MISSING && clients.isEmpty() && app.remove().empty()) {
-                    out.accept("- " + app.label() + "には登録していません");
+                    out.accept("- Not registered with " + app.label());
                     continue;
                 }
                 any = true;
@@ -65,62 +65,62 @@ final class Setup {
                 out.accept("✗ " + app.label() + ": " + x.getMessage());
             }
         }
-        if (clients.contains(Client.OTHER)) out.accept("- ほかのアプリの登録は、ここからは調べられません");
+        if (clients.contains(Client.OTHER)) out.accept("- The registration with other apps cannot be checked from here");
         return ok && (any || !clients.isEmpty());
     }
 
     private static boolean check(App app, Registration r, Consumer<String> out) throws IOException, UnusableException {
         if (r == Registration.OTHER) {
-            out.accept("✗ " + app.label() + "に、" + Program.NAME + " という名前で別のサーバーが登録されています");
+            out.accept("✗ Another server is registered with " + app.label() + " under the name " + Program.NAME);
             return false;
         }
         Plan missing = app.install();
-        out.accept(missing.empty() ? "✓ " + app.label() + "に登録されています" : "✗ " + app.label() + "の設定に足りないものがあります");
+        out.accept(missing.empty() ? "✓ Registered with " + app.label() : "✗ Some settings for " + app.label() + " are missing");
         missing.steps().forEach(s -> out.accept("    " + s));
         app.advice().forEach(out);
         return missing.empty();
     }
 
-    // ---- 設定と取り消し ----
+    // ---- Installing and removing ----
 
-    /** 使うアプリを1つずつ尋ねる。 */
+    /** Asks about each app in turn. */
     Set<Client> choose(Terminal t) throws IOException {
         Set<Client> r = EnumSet.noneOf(Client.class);
-        t.print("DB MCP を使うアプリを選んでください。");
+        t.print("Choose the apps that will use DB MCP.");
         for (Map.Entry<Client, App> e : apps.entrySet())
-            if (t.confirm("  " + e.getValue().label() + "に登録しますか", e.getValue().present())) r.add(e.getKey());
-        if (t.confirm("  ほかのアプリに貼り付ける設定を表示しますか", r.isEmpty())) r.add(Client.OTHER);
-        if (r.isEmpty()) throw new Stop("やめました。何も書いていません");
+            if (t.confirm("  Register with " + e.getValue().label() + "?", e.getValue().present())) r.add(e.getKey());
+        if (t.confirm("  Show settings to paste into another app?", r.isEmpty())) r.add(Client.OTHER);
+        if (r.isEmpty()) throw new Stop("Stopped. Nothing was written");
         return r;
     }
 
-    /** 変えることを見せ、confirmed が true を返したら行う。選んだアプリに登録できていれば true。 */
+    /** Shows the changes, and makes them if confirmed returns true. True if DB MCP is registered with the chosen apps. */
     boolean install(Set<Client> clients, Confirmation confirmed, Consumer<String> out) throws IOException {
         Map<App, Plan> plans = new LinkedHashMap<>();
         for (Map.Entry<Client, App> e : apps.entrySet()) if (clients.contains(e.getKey())) plans.put(e.getValue(), plan(e.getValue(), Setup::installPlan));
         boolean copy = program.needsCopy();
         if (copy || plans.values().stream().anyMatch(p -> !p.empty())) {
-            out.accept("次のことを行います。");
-            if (copy) out.accept("  プログラムを " + home.display(home.root()) + " に置く（" + home.display(program.script()) + "）");
+            out.accept("The following will be done.");
+            if (copy) out.accept("  Install the program in " + home.display(home.root()) + " (" + home.display(program.script()) + ")");
             print(plans, out);
-            if (!confirmed.ask("行いますか", true)) throw new Stop("やめました。何も書いていません");
+            if (!confirmed.ask("Continue?", true)) throw new Stop("Stopped. Nothing was written");
             home.create();
             if (copy) program.copy();
             for (Plan p : plans.values()) p.apply(out);
             out.accept("");
         } else if (!plans.isEmpty()) {
-            out.accept("変えるものはありません。設定は済んでいます。");
+            out.accept("There is nothing to change. Everything is already set up.");
         }
         boolean ok = plans.isEmpty() || check(EnumSet.copyOf(clients), out);
         if (ok && !plans.isEmpty())
-            out.accept("終わりました。登録したアプリは、開き直すと使えます。\n次は " + home.display(program.script()) + " connection add で接続先を追加してください。");
+            out.accept("Done. Restart the registered apps to use DB MCP.\nNext, add a connection with " + home.display(program.script()) + " connection add.");
         if (clients.contains(Client.OTHER)) OtherApps.settings(program).forEach(out);
         return ok;
     }
 
     interface Confirmation { boolean ask(String question, boolean fallback); }
 
-    /** clients が空なら、登録したすべてのアプリから外す。 */
+    /** If clients is empty, removes the registration from all registered apps. */
     void remove(Set<Client> clients, Terminal t) throws IOException {
         Map<App, Plan> plans = new LinkedHashMap<>();
         for (Map.Entry<Client, App> e : apps.entrySet()) {
@@ -129,22 +129,22 @@ final class Setup {
             try {
                 p = plan(e.getValue(), App::remove);
             } catch (Stop x) {
-                // 使っていないアプリの設定が壊れているだけで、ほかのアプリから外せなくなることを防ぐ。
+                // Broken settings of an app that is not in use should not prevent removing the registration from the others.
                 if (!clients.isEmpty()) throw x;
-                throw new Stop(x.getMessage() + "\nほかのアプリからだけ外すときは、--remove に --client を付けて、"
-                        + String.join("、", apps.keySet().stream().filter(c -> c != e.getKey()).map(Client::toString).toList()) + " のように指定してください");
+                throw new Stop(x.getMessage() + "\nTo remove it only from the other apps, add --client to --remove, as in --client "
+                        + String.join(",", apps.keySet().stream().filter(c -> c != e.getKey()).map(Client::toString).toList()));
             }
             if (!p.empty()) plans.put(e.getValue(), p);
         }
         if (plans.isEmpty()) {
-            t.print("外すものはありません");
+            t.print("There is nothing to remove");
             return;
         }
-        t.print("次のものを外します。接続先とパスワード（" + home.display(home.root()) + "）は残します。");
+        t.print("The following will be removed. Connections and passwords (" + home.display(home.root()) + ") are kept.");
         print(plans, t::print);
-        if (!t.confirm("行いますか", false)) throw new Stop("やめました。何も書いていません");
+        if (!t.confirm("Continue?", false)) throw new Stop("Stopped. Nothing was written");
         for (Plan p : plans.values()) p.apply(t::print);
-        t.print("外しました");
+        t.print("Removed");
     }
 
     private static void print(Map<App, Plan> plans, Consumer<String> out) {
@@ -157,19 +157,19 @@ final class Setup {
 
     private interface Planner { Plan of(App app) throws IOException, UnusableException; }
 
-    /** 同じ名前の別のサーバーは、上書きしない。外すときは、それに触らずに残りを外せるので、止めない。 */
+    /** Does not overwrite another server with the same name. When removing, the rest can be removed without touching it, so that does not stop. */
     private static Plan installPlan(App app) throws IOException, UnusableException {
         if (app.registration() == Registration.OTHER)
-            throw new Stop(app.label() + "に、" + Program.NAME + " という名前で別のサーバーが登録されています。何も書いていません。\n先にそのサーバーの登録を外してください");
+            throw new Stop("Another server is registered with " + app.label() + " under the name " + Program.NAME + ". Nothing was written.\nFirst remove the registration of that server");
         return app.install();
     }
 
-    /** 直せない設定が1つでもあれば、どのアプリにも書かないうちにやめる。 */
+    /** If the settings of any app cannot be changed, stops before writing to any app. */
     private static Plan plan(App app, Planner planner) throws IOException {
         try {
             return planner.of(app);
         } catch (UnusableException e) {
-            throw new Stop(app.label() + "の設定を直せないので、何も書いていません: " + e.getMessage());
+            throw new Stop("The settings of " + app.label() + " cannot be changed, so nothing was written: " + e.getMessage());
         }
     }
 }

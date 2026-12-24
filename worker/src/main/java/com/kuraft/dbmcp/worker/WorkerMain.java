@@ -14,8 +14,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * ドライバ用プロセスの入口。本体から標準入力で受け取った依頼を1件ずつ実行し、標準出力へ返す。
- * 標準入力が閉じたら、すぐに終わる。
+ * The entry point of the driver process. Runs the requests that DB MCP sends on standard input one at a time, and replies on standard output.
+ * Ends as soon as standard input is closed.
  */
 public final class WorkerMain {
     private WorkerMain() {}
@@ -23,7 +23,7 @@ public final class WorkerMain {
     public static void main(String[] args) {
         InputStream in = new BufferedInputStream(System.in);
         OutputStream out = new BufferedOutputStream(new FileOutputStream(FileDescriptor.out));
-        // ドライバが標準出力に書いても通信が崩れないように、ドライバを読み込む前に付け替える。
+        // Redirected before the driver is loaded, so that the messages survive even if the driver writes to standard output.
         System.setOut(System.err);
 
         Session session = new Session();
@@ -43,7 +43,7 @@ public final class WorkerMain {
             System.err.println("db-mcp-worker: " + e.getMessage());
             exit = 1;
         }
-        // 実行中のSQLやドライバのスレッドを待たない。
+        // Does not wait for running SQL or for the driver's threads.
         Runtime.getRuntime().halt(exit);
     }
 
@@ -61,7 +61,7 @@ public final class WorkerMain {
         } catch (OutOfMemoryError e) {
             Runtime.getRuntime().halt(3);
         } catch (Throwable e) {
-            // LinkageError など、ドライバの中の異常もここへ来る。
+            // Errors inside the driver, such as LinkageError, also end up here.
             reply.put("type", "error");
             reply.put("id", request.get("id"));
             reply.putAll(new Failure("DRIVER_FAILED", session.hideSecrets(e.toString())).toMessage());
