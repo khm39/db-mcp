@@ -1,6 +1,6 @@
 package com.kuraft.dbmcp.core;
 
-/** 決まった種類の失敗。command は、利用者に打ってもらうコマンド。 */
+/** A failure of a known kind. command is the command that the user should type. */
 public final class DbmcpException extends Exception {
     public final ErrorCode code;
     public final String command;

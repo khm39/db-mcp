@@ -23,7 +23,7 @@ import tools.jackson.core.type.TypeReference;
 final class LogView {
     private LogView() {}
 
-    /** どの記録を見せるか。connection が null なら、すべての接続先。 */
+    /** Which records to show. If connection is null, those of all connections. */
     record Filter(String connection, LocalDate date, int count, boolean errors) {
         boolean accepts(Map<String, Object> r) {
             return (connection == null || connection.equals(r.get("connection"))) && (!errors || r.get("error") != null || unfinished(r));
@@ -32,11 +32,11 @@ final class LogView {
 
     static void show(Home home, Filter filter, Consumer<String> out) throws IOException {
         List<Map<String, Object>> records = read(home.logs().resolve(filter.date.toString()));
-        // 変更の前に書いた記録は、終わった記録があれば出さない。なければ、途中で止まったと分かるように残す。
+        // Leaves out the record written before a change if there is one for its end. Otherwise keeps it, to show that the change was interrupted.
         Set<Object> finished = records.stream().filter(r -> !unfinished(r)).map(r -> r.get("callId")).collect(Collectors.toSet());
         List<Map<String, Object>> shown = records.stream().filter(r -> !(unfinished(r) && finished.contains(r.get("callId")))).filter(filter::accepts)
                 .sorted(Comparator.comparing(r -> String.valueOf(r.get("time")))).toList();
-        if (shown.isEmpty()) out.accept(filter.date + " の記録はありません");
+        if (shown.isEmpty()) out.accept("There are no records for " + filter.date);
         for (Map<String, Object> r : shown.subList(Math.max(0, shown.size() - filter.count), shown.size())) print(home, r, out);
     }
 
@@ -51,7 +51,7 @@ final class LogView {
                     try {
                         records.add(Frames.JSON.readValue(line, new TypeReference<Map<String, Object>>() {}));
                     } catch (JacksonException e) {
-                        // 書いている途中の行は飛ばす。
+                        // Skip a line that is still being written.
                     }
                 }
         }
@@ -59,25 +59,25 @@ final class LogView {
     }
 
     private static void print(Home home, Map<String, Object> r, Consumer<String> out) {
-        String result = Boolean.TRUE.equals(r.get("committed")) ? "" : Boolean.FALSE.equals(r.get("committed")) ? "（取り消し）" : "（確定したかは不明）";
+        String result = Boolean.TRUE.equals(r.get("committed")) ? "" : Boolean.FALSE.equals(r.get("committed")) ? " (rolled back)" : " (not known whether it was committed)";
         List<String> line = new ArrayList<>();
         line.add(OffsetDateTime.parse((String) r.get("time")).format(DateTimeFormatter.ofPattern("HH:mm:ss")));
         line.add(r.get("connection") == null ? "-" : clean(r.get("connection")));
         line.add(r.get("tool").toString());
         if (r.get("decision") != null) line.add(r.get("decision").toString());
-        if (r.get("rows") != null) line.add(r.get("rows") + "行");
-        if (r.get("changedRows") != null) line.add(r.get("changedRows") + "行を変更" + result);
-        if (r.get("emptiedRows") != null) line.add(r.get("emptiedRows") + "行が消える変更" + result);
-        if (Boolean.TRUE.equals(r.get("cancelRequested"))) line.add("途中で止めるよう頼まれた");
-        line.add(unfinished(r) ? "実行中か、終わりを記録する前に止まりました。確定したかは分かりません" : r.get("elapsedMs") + "ms");
+        if (r.get("rows") != null) line.add("rows: " + r.get("rows"));
+        if (r.get("changedRows") != null) line.add("changed rows: " + r.get("changedRows") + result);
+        if (r.get("emptiedRows") != null) line.add("deleted rows: " + r.get("emptiedRows") + result);
+        if (Boolean.TRUE.equals(r.get("cancelRequested"))) line.add("asked to stop partway");
+        line.add(unfinished(r) ? "Still running, or stopped before its end was recorded. It is not known whether it was committed" : r.get("elapsedMs") + "ms");
         if (r.get("error") != null) line.add(r.get("error").toString());
         out.accept(String.join("  ", line));
-        if (r.get("reason") != null) out.accept("    理由: " + clean(r.get("reason")));
+        if (r.get("reason") != null) out.accept("    Reason: " + clean(r.get("reason")));
         Object what = r.get("sql") != null ? r.get("sql") : r.get("target");
         if (what != null) out.accept("    " + clean(what));
-        if (r.get("valuesFile") != null) out.accept("    値と変更前の行: " + home.display(home.root().resolve(r.get("valuesFile").toString())));
+        if (r.get("valuesFile") != null) out.accept("    Parameters and earlier rows: " + home.display(home.root().resolve(r.get("valuesFile").toString())));
     }
 
-    /** 記録の中の制御文字で、端末の表示を変えられないようにする。 */
+    /** Keeps control characters in the records from changing what the terminal shows. */
     private static String clean(Object o) { return o.toString().replaceAll("\\s+", " ").replaceAll("[\\p{Cc}\\p{Cf}]", "\uFFFD"); }
 }

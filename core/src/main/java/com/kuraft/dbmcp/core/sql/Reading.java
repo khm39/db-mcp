@@ -1,19 +1,19 @@
 package com.kuraft.dbmcp.core.sql;
 
-/** 方言で変わる書き方を、どう読むか。1つの組み合わせが1つの読み方になる。 */
+/** How to read the notations that differ between dialects. Each combination is one reading. */
 record Reading(
         Backslash backslash,
-        boolean dashNeedsSpace, // -- の直後に空白がなければコメントにしない（MySQL）
-        boolean hashComment, // # から行末までコメント（MySQL）
-        boolean nestedComment, // /* */ を入れ子にできる（PostgreSQLなど）
-        boolean dollarQuote, // $$ … $$（PostgreSQL）
-        boolean qQuote, // q'[ … ]'（Oracle）
-        boolean eString, // E'…' の中だけ \ が効く（PostgreSQL）
-        boolean bracketName, // [名前]（SQL Server）
-        boolean backtickName, // `名前`（MySQL）
-        boolean crEndsComment, // CRだけでも行コメントが終わる
-        boolean slashComment) { // // から行末までコメント（H2）
+        boolean dashNeedsSpace, // -- starts a comment only if white space follows (MySQL)
+        boolean hashComment, // # starts a comment up to the end of the line (MySQL)
+        boolean nestedComment, // /* */ can be nested (PostgreSQL and others)
+        boolean dollarQuote, // $$ … $$ (PostgreSQL)
+        boolean qQuote, // q'[ … ]' (Oracle)
+        boolean eString, // \ has an effect only inside E'…' (PostgreSQL)
+        boolean bracketName, // [name] (SQL Server)
+        boolean backtickName, // `name` (MySQL)
+        boolean crEndsComment, // CR alone also ends a line comment
+        boolean slashComment) { // // starts a comment up to the end of the line (H2)
 
-    /** 引用符の中の \ の効き方。 */
+    /** The effect of \ inside quotes. */
     enum Backslash { NONE, SINGLE_QUOTES, ALL_QUOTES }
 }

@@ -4,7 +4,7 @@ DB MCP is a standard MCP server that an app starts on your PC and talks to over 
 
 ## What works in each app
 
-| App | How to register | Reads and changes set to `allow` | Confirmation form (`ask`) | "このセッション中は許可" (allow for this session) | Checked with |
+| App | How to register | Reads and changes set to `allow` | Confirmation form (`ask`) | "Allow for this session" | Checked with |
 |---|---|---|---|---|---|
 | Claude Code | `setup --client claude-code` | Yes | Yes | Yes | The real app, 2.1.358 |
 | Claude Desktop (chat) | `setup --client claude-desktop` | Yes | Do not rely on it | No | Its documentation only |
@@ -15,7 +15,7 @@ DB MCP is a standard MCP server that an app starts on your PC and talks to over 
 
 - **When the form cannot be shown, DB MCP does not run the operation.** It tells the AI so. Risky changes and schema changes ask by default, so they cannot be made from such an app. Neither can reads with an account that might be able to write, such as `sa` on H2.
 - Some apps say that they support the form but refuse every request without showing it. The Cursor CLI [did this in November 2026](https://forum.cursor.com/t/cursor-agent-declares-mcp-form-elicitation-but-declines-every-elicitation-create-without-showing-it/177509), and Codex does it when approvals are turned off (`--dangerously-bypass-approvals-and-sandbox`). DB MCP treats this as a refusal.
-- "このセッション中は許可" needs to know which conversation a call belongs to. Only Claude Code tells DB MCP, through its hooks. In other apps the choice is not shown, and DB MCP asks every time.
+- "Allow for this session" needs to know which conversation a call belongs to. Only Claude Code tells DB MCP, through its hooks. In other apps the choice is not shown, and DB MCP asks every time.
 
 ## Registering
 
@@ -31,7 +31,7 @@ db-mcp setup --client claude-code,claude-desktop
 
 ### Claude Code
 
-`setup` also adds permission rules that keep the AI away from `~/.db-mcp`, and the hooks for "このセッション中は許可". The Code tab of the Claude desktop app reads the same settings as Claude Code.
+`setup` also adds permission rules that keep the AI away from `~/.db-mcp`, and the hooks for "Allow for this session". The Code tab of the Claude desktop app reads the same settings as Claude Code.
 
 ### Claude Desktop
 

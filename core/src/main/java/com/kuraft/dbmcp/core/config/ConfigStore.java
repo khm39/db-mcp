@@ -11,11 +11,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** 設定ファイルを読む。呼ばれるたびに読み直すので、再起動なしで変更が効く。 */
+/** Reads the settings files. Reads them again on every call, so changes take effect without a restart. */
 public final class ConfigStore {
     private final Home home;
 
-    /** config か problems のどちらかが入る。 */
+    /** Either config or problems is set. */
     public record Entry(String name, ConnectionConfig config, DriverConfig driver, List<String> problems) {
         public boolean usable() { return problems.isEmpty(); }
     }
@@ -39,7 +39,7 @@ public final class ConfigStore {
     private Entry entry(Path file, Settings settings) {
         String name = stem(file);
         List<String> problems = new ArrayList<>();
-        // 上限などを読めないまま動くと、人の意図より緩くなることがある。
+        // Running without being able to read the limits and so on could be looser than what the person intended.
         settings.problems().forEach(p -> problems.add("settings.toml: " + p));
         ConnectionConfig c = problems.isEmpty() ? ConnectionConfig.read(file, name, settings.limits(), problems) : null;
         DriverConfig d = c == null || c.driver().isEmpty() ? null : driver(c.driver(), problems);
@@ -49,13 +49,13 @@ public final class ConfigStore {
     private DriverConfig driver(String name, List<String> problems) {
         Path file = home.driverConfig(name);
         if (!ConnectionConfig.NAME.matcher(name).matches()) {
-            problems.add("driver の名前が正しくありません");
+            problems.add("The name of the driver is not valid");
             return null;
         }
         if (!Files.exists(file)) return null;
         List<String> own = new ArrayList<>();
         DriverConfig d = DriverConfig.read(file, name, own);
-        own.forEach(p -> problems.add("ドライバ " + name + ": " + p));
+        own.forEach(p -> problems.add("Driver " + name + ": " + p));
         return d;
     }
 
@@ -68,14 +68,14 @@ public final class ConfigStore {
         return r;
     }
 
-    /** 使える接続先を返す。間違いがあれば、その理由で断る。 */
+    /** Returns a connection that can be used. If its settings contain mistakes, refuses and gives the reason. */
     public Entry connection(String name) throws DbmcpException {
         if (name == null || !ConnectionConfig.NAME.matcher(name).matches() || !Files.exists(home.connectionConfig(name)))
-            throw new DbmcpException(ErrorCode.UNKNOWN_CONNECTION, "接続先がありません: " + name);
+            throw new DbmcpException(ErrorCode.UNKNOWN_CONNECTION, "There is no such connection: " + name);
         Entry e = entry(home.connectionConfig(name), settings());
-        if (!e.usable()) throw new DbmcpException(ErrorCode.CONNECTION_DISABLED, "接続先 " + name + " の設定に間違いがあります: " + String.join(" / ", e.problems));
+        if (!e.usable()) throw new DbmcpException(ErrorCode.CONNECTION_DISABLED, "The settings of connection " + name + " contain mistakes: " + String.join(" / ", e.problems));
         if (e.driver == null || !e.driver.installed(home))
-            throw new DbmcpException(ErrorCode.DRIVER_NOT_INSTALLED, "ドライバ " + e.config.driver() + " がありません", "db-mcp driver install " + e.config.driver());
+            throw new DbmcpException(ErrorCode.DRIVER_NOT_INSTALLED, "The driver " + e.config.driver() + " is missing", "db-mcp driver install " + e.config.driver());
         return e;
     }
 
@@ -84,7 +84,7 @@ public final class ConfigStore {
         try (DirectoryStream<Path> s = Files.newDirectoryStream(dir, "*.toml")) {
             s.forEach(r::add);
         } catch (IOException e) {
-            // フォルダがなければ、まだ何も登録されていない。
+            // Without the folder, nothing has been registered yet.
         }
         r.sort(null);
         return r;

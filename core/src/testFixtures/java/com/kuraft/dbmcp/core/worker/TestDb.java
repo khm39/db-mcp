@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
-/** 試験で使うDBと、そのドライバ。PostgreSQLとMySQLは使うときにコンテナで始まり、SQLiteとH2は試験ごとにファイルを作る。 */
+/** The databases used in the tests, and their drivers. PostgreSQL and MySQL start in containers when used. For SQLite and H2, each test creates a file. */
 public enum TestDb {
     PG("postgresql", "org.postgresql.Driver", "postgresql"),
     MY("mysql-connector-j", "com.mysql.cj.jdbc.Driver", "mysql"),
@@ -31,14 +31,14 @@ public enum TestDb {
         this.profile = profile;
     }
 
-    /** ビルドが用意した、試験用のjar。一緒に要るjarも含む。 */
+    /** The jars for the tests that the build prepared, including the other jars that the drivers need. */
     public static List<Path> jars() { return paths("db-mcp.test.drivers"); }
 
     public static Path workerJar() { return paths("db-mcp.test.workerJar").getFirst(); }
 
     private static List<Path> paths(String property) {
         String value = System.getProperty(property);
-        if (value == null) throw new IllegalStateException(property + " がない。Gradleから試験を流す");
+        if (value == null) throw new IllegalStateException(property + " is not set. Run the tests with Gradle");
         return Stream.of(value.split(File.pathSeparator)).map(Path::of).toList();
     }
 
@@ -46,16 +46,16 @@ public enum TestDb {
         return jars().stream().filter(p -> p.getFileName().toString().matches(artifact + "-\\d.*\\.jar")).findFirst().orElseThrow();
     }
 
-    /** 用意した表が入った、共有のDB。 */
+    /** The shared database with the prepared tables. */
     public String url() {
         return switch (this) {
             case PG -> Containers.postgresUrl("shop");
             case MY -> Containers.mysqlUrl();
-            case SQLITE, H2 -> throw new IllegalStateException(this + " は、試験ごとにファイルを作る");
+            case SQLITE, H2 -> throw new IllegalStateException("For " + this + ", each test creates a file");
         };
     }
 
-    /** 用意した表が入った、呼ぶたびに新しいPostgreSQLのデータベース。書き換えても、ほかの試験に響かない。 */
+    /** A PostgreSQL database with the prepared tables that is new for every call. Changing it does not affect other tests. */
     public static String freshPostgresUrl() throws Exception {
         String name = "shop_" + FRESH.incrementAndGet();
         synchronized (FRESH) {
@@ -74,7 +74,7 @@ public enum TestDb {
         }
     }
 
-    /** 試験の本体の中でドライバを読み込み、SQLを流す。DBを用意するために使う。 */
+    /** Loads the driver inside the tests themselves and runs SQL. Used to prepare databases. */
     public java.sql.Connection connect(String url, String user, String password) throws Exception {
         java.util.Properties p = new java.util.Properties();
         if (!user.isEmpty()) p.setProperty("user", user);

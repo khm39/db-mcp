@@ -5,9 +5,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-/** ~/.db-mcp の中の場所。 */
+/** The locations inside ~/.db-mcp. */
 public record Home(Path root) {
-    /** 環境変数 DB_MCP_HOME は、試験などで別の場所を使うときのもの。 */
+    /** The environment variable DB_MCP_HOME selects another location, for example in tests. */
     public static Home standard() {
         String other = System.getenv("DB_MCP_HOME");
         return new Home(other == null || other.isBlank() ? Path.of(System.getProperty("user.home"), ".db-mcp") : Path.of(other).toAbsolutePath());
@@ -24,11 +24,11 @@ public record Home(Path root) {
     public Path secrets() { return root.resolve("secrets"); }
     public Path vault() { return secrets().resolve("vault.json"); }
     public Path state() { return root.resolve("state"); }
-    /** ドライバ用プロセスの一時ファイル。DBの中身が書かれることがあるので、ほかの人に見えない所に置く。 */
+    /** Temporary files of the driver processes. They can contain data from the database, so they are kept where others cannot see them. */
     public Path work() { return state().resolve("work"); }
     public Path pending() { return root.resolve("pending"); }
     public Path logs() { return root.resolve("logs"); }
-    /** 変更のパラメータと、変更前の行。DBの中身なので、logs とは分けて短い間だけ残す。 */
+    /** The parameters of changes and the earlier rows. They are data from the database, so they are kept apart from logs and only for a short time. */
     public Path changes() { return root.resolve("changes"); }
 
     public void create() throws IOException {
@@ -36,7 +36,7 @@ public record Home(Path root) {
             SecureFiles.createDirectory(p);
     }
 
-    /** 画面に出すときの短い書き方。 */
+    /** The short form to show on the screen. */
     public String display(Path p) {
         Path user = Path.of(System.getProperty("user.home"));
         return p.startsWith(user) ? "~/" + user.relativize(p).toString().replace('\\', '/') : p.toString();

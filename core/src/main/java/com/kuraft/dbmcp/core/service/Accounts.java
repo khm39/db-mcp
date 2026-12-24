@@ -10,9 +10,9 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 
-/** 読み取り用アカウントで書き込めないか、書き込み用アカウントで何を取り消せるかを調べて、しばらく覚えておく。 */
+/** Checks whether the read account is unable to write, and what the write account can roll back. Remembers the results for a while. */
 final class Accounts {
-    /** 調べ直すまでの時間。DBの側で権限が変わることがあるため。 */
+    /** The time until the next check, because permissions can change in the database. */
     private static final Duration RECHECK = Duration.ofMinutes(30);
 
     private record Checked(String fingerprint, Map<String, Object> result, Instant at) {}
@@ -26,12 +26,12 @@ final class Accounts {
         this.clock = clock;
     }
 
-    /** 読み取り用アカウントで書き込めないと、確かめられたか。 */
+    /** Whether it was verified that the read account cannot write. */
     boolean readOnly(Caller caller, Entry e) throws DbmcpException {
         return generic(e) ? readRefused(e) : readOnly(e, checkRead(caller, e, false));
     }
 
-    /** 権限の一覧では分からない相手だけ、--write-test の結果を使う。 */
+    /** Uses the result of --write-test only where the list of permissions does not tell. */
     private boolean readOnly(Entry e, Map<String, Object> check) throws DbmcpException {
         return check.get("accountReadOnly") instanceof Boolean known ? known : readRefused(e);
     }
@@ -41,7 +41,7 @@ final class Accounts {
         return t != null && t.readRefused();
     }
 
-    /** 一覧に出す状態。DBにはつながない。 */
+    /** The state to show in lists. Does not connect to the database. */
     String state(Entry e) {
         try {
             if (e.driver() == null) return "notChecked";
@@ -55,10 +55,10 @@ final class Accounts {
 
     private static boolean generic(Entry e) { return e.driver().profile().equals("generic"); }
 
-    /** 製品、版、読み取り用アカウントの権限。again なら、覚えているものを使わない。 */
+    /** The product, its version and the permissions of the read account. With again, does not use remembered results. */
     Map<String, Object> checkRead(Caller caller, Entry e, boolean again) throws DbmcpException { return check(caller, e, Use.READ, "check", again); }
 
-    /** この種類（data、truncate、schema）の変更を取り消せるか。 */
+    /** Whether this kind of change (data, truncate, schema) can be rolled back. */
     boolean reversible(Caller caller, Entry e, String kind) throws DbmcpException {
         Object known = ((Map<?, ?>) check(caller, e, Use.WRITE, "checkWrite", false).get("reversible")).get(kind);
         if (known != null) return Boolean.TRUE.equals(known);
@@ -66,12 +66,12 @@ final class Accounts {
         return t != null && t.rollbackWorks();
     }
 
-    /** 調べた後で、表の作りが変わったと分かったとき。 */
+    /** For when a table's definition turns out to have changed after the check. */
     void forgetReversible(Entry e) {
         synchronized (checks) { checks.remove(key(e, Use.WRITE)); }
     }
 
-    /** 準備だけでは実行されないと確かめた相手だけで、実行前の検査を使う。 */
+    /** Uses the check before running only where it was verified that preparing the SQL does not run it. */
     boolean canPrepare(Entry e) throws DbmcpException {
         if (!generic(e)) return true;
         Approvals.WriteTest t = databases.writeTest(e);

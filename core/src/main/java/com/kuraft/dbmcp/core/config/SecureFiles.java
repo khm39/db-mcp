@@ -21,7 +21,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 
-/** 本人だけが読めるファイルとフォルダ。 */
+/** Files and folders that only the user can read. */
 public final class SecureFiles {
     private SecureFiles() {}
 
@@ -30,7 +30,7 @@ public final class SecureFiles {
         restrict(p, true);
     }
 
-    /** 途中で止まっても壊れないように、別名で書いてから入れ替える。 */
+    /** Writes under another name and then swaps, so that a stop halfway does no damage. */
     public static void write(Path target, byte[] content) throws IOException {
         Path temp = Files.createTempFile(target.getParent(), "." + target.getFileName(), ".tmp");
         try {
@@ -63,7 +63,7 @@ public final class SecureFiles {
         acl.setAcl(List.of(owner.build()));
     }
 
-    /** 本人のほかに読める人がいないか。 */
+    /** Whether nobody but the user can read it. */
     public static boolean isPrivate(Path p) throws IOException {
         if (Files.getFileAttributeView(p, PosixFileAttributeView.class) != null) {
             Set<PosixFilePermission> all = Files.getPosixFilePermissions(p);
@@ -81,7 +81,7 @@ public final class SecureFiles {
 
     public interface Locked<T> { T run() throws IOException; }
 
-    /** 同時に動くほかのDB MCPと、書き込みの順番を分ける。 */
+    /** Takes turns writing with other DB MCP processes that run at the same time. */
     public static <T> T locked(Path lockFile, Locked<T> work) throws IOException {
         synchronized (SecureFiles.class) {
             try (FileChannel c = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); var lock = c.lock()) {

@@ -25,22 +25,22 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
-/** DB MCP を使う人のホームフォルダ。ビルドしたjarを、本物の端末と環境変数で動かす。 */
+/** The home folder of a person who uses DB MCP. Runs the built jar in a real terminal with real environment variables. */
 final class UserHome {
-    /** 権限のひな型「開発用」と同じ。 */
+    /** The same permissions as write-freely. */
     static final Map<SqlKind, Permission> FREELY = Map.of(SqlKind.READ, Permission.ALLOW, SqlKind.CHANGE, Permission.ALLOW,
             SqlKind.RISKY_CHANGE, Permission.ASK, SqlKind.SCHEMA, Permission.ASK);
-    /** 権限のひな型「慎重に書く」と同じ。 */
+    /** The same permissions as write-carefully. */
     static final Map<SqlKind, Permission> CAREFULLY = Map.of(SqlKind.READ, Permission.ALLOW, SqlKind.CHANGE, Permission.ASK,
             SqlKind.RISKY_CHANGE, Permission.ASK, SqlKind.SCHEMA, Permission.ASK);
-    /** どの操作でも、人に確認する。 */
+    /** Asks a person for every operation. */
     static final Map<SqlKind, Permission> ALWAYS_ASK = Map.of(SqlKind.READ, Permission.ASK, SqlKind.CHANGE, Permission.ASK,
             SqlKind.RISKY_CHANGE, Permission.ASK, SqlKind.SCHEMA, Permission.ASK);
     static final Map<SqlKind, Permission> READ_ONLY = Map.of(SqlKind.READ, Permission.ALLOW, SqlKind.CHANGE, Permission.DENY,
             SqlKind.RISKY_CHANGE, Permission.DENY, SqlKind.SCHEMA, Permission.DENY);
     private static final String JAVA = Path.of(System.getProperty("java.home"), "bin", "java").toString();
 
-    /** Claude Codeの代わり。db-mcp setup が登録に使うコマンドだけを受け付ける。本物とは、ClaudeCodeE2eTest で試す。 */
+    /** Stands in for Claude Code. Accepts only the commands that db-mcp setup uses to register. ClaudeCodeE2eTest tries the real one. */
     private static final String FAKE_CLAUDE = """
         #!/bin/sh
         [ "$1 $2 $3 $4 $5 $6 $8 $#" = "mcp add --scope user db-mcp -- serve 8" ] || exit 1
@@ -48,11 +48,11 @@ final class UserHome {
         """;
 
     final Path root;
-    /** claude コマンドのあるフォルダ。 */
+    /** The folder with the claude command. */
     private final Path claudeDirectory;
     private TestHome dbmcp;
 
-    /** DB MCP をまだ入れていないホーム。claude コマンドは、代わりのものを使う。 */
+    /** A home without DB MCP. Uses the stand-in for the claude command. */
     UserHome(Path root) throws Exception {
         this(root, root.resolve("bin"));
         Path claude = Files.createDirectories(claudeDirectory).resolve("claude");
@@ -60,13 +60,13 @@ final class UserHome {
         Files.setPosixFilePermissions(claude, PosixFilePermissions.fromString("rwx------"));
     }
 
-    /** DB MCP をまだ入れていないホーム。claudeDirectory にある claude コマンドを使う。 */
+    /** A home without DB MCP. Uses the claude command in claudeDirectory. */
     UserHome(Path root, Path claudeDirectory) throws Exception {
         this.root = Files.createDirectories(root);
         this.claudeDirectory = claudeDirectory;
     }
 
-    /** db-mcp setup を済ませ、ドライバの入手元を手元のリポジトリに変えたホーム。 */
+    /** A home where db-mcp setup is done and the source of drivers is the local repository. */
     static UserHome installed(Path root) throws Exception {
         UserHome home = new UserHome(root);
         home.registerWithClaudeCode();
@@ -75,15 +75,15 @@ final class UserHome {
         return home;
     }
 
-    /** db-mcp setup で、Claude Codeに登録する。 */
+    /** Registers with Claude Code by db-mcp setup. */
     void registerWithClaudeCode() throws Exception {
         try (Tty t = setup("--client", "claude-code")) {
-            t.answer("行いますか", "");
+            t.answer("Continue\\?", "");
             t.finish(0);
         }
     }
 
-    /** まだ入れていないjarから、端末で db-mcp setup を動かす。 */
+    /** Runs db-mcp setup in a terminal from the jar that is not installed yet. */
     Tty setup(String... arguments) throws Exception {
         List<String> c = new ArrayList<>(List.of(JAVA, "-jar", System.getProperty("db-mcp.test.jar"), "setup"));
         c.addAll(List.of(arguments));
@@ -92,18 +92,18 @@ final class UserHome {
 
     Path script() { return root.resolve(".db-mcp/bin/db-mcp"); }
 
-    /** 端末で db-mcp を動かす。 */
+    /** Runs db-mcp in a terminal. */
     Tty dbmcp(String... arguments) throws Exception { return new Tty(command(arguments), environment()); }
 
     record Output(int exit, String out, String err) {}
 
-    /** 端末でない所（AIのBashやスクリプト）から db-mcp を動かす。 */
+    /** Runs db-mcp without a terminal, as from the AI's Bash or a script. */
     Output withoutTerminal(String... arguments) throws Exception {
         Path out = Files.createTempFile(root, "out", ".txt"), err = Files.createTempFile(root, "err", ".txt");
         ProcessBuilder b = new ProcessBuilder(command(arguments)).redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile()))
                 .redirectOutput(out.toFile()).redirectError(err.toFile());
         Process p = start(b);
-        if (!p.waitFor(60, TimeUnit.SECONDS)) throw new AssertionError("終わらない: " + List.of(arguments));
+        if (!p.waitFor(60, TimeUnit.SECONDS)) throw new AssertionError("Does not end: " + List.of(arguments));
         return new Output(p.exitValue(), Files.readString(out), Files.readString(err));
     }
 
@@ -121,12 +121,12 @@ final class UserHome {
 
     Map<String, String> environment() {
         Map<String, String> e = new HashMap<>(Map.of("HOME", root.toString(), "TERM", "xterm", "LANG", "C.UTF-8", "PATH", claudeDirectory + ":/usr/bin:/bin"));
-        // Javaは HOME ではなく、OSの利用者の情報からホームを決める
+        // Java takes the home folder from the user information of the OS, not from HOME
         e.put("JAVA_TOOL_OPTIONS", System.getenv().getOrDefault("JAVA_TOOL_OPTIONS", "") + " -Duser.home=" + root);
         return e;
     }
 
-    /** 入れてある ~/.db-mcp。画面を通さずに準備するために使う。 */
+    /** The installed ~/.db-mcp. Used to prepare things without going through the screen. */
     TestHome dbmcp() throws Exception {
         if (dbmcp == null) dbmcp = new TestHome(root.resolve(".db-mcp"));
         return dbmcp;
@@ -136,7 +136,7 @@ final class UserHome {
 
     record Login(String user, String password) {}
 
-    /** 画面を通さずに接続先を登録する。write が null なら、書き込み用のアカウントはない。 */
+    /** Registers a connection without going through the screen. If write is null, there is no write account. */
     void connection(String name, Environment environment, TestDb db, String url, Login read, Login write, Map<SqlKind, Permission> permissions) throws Exception {
         if (!Files.exists(dbmcp().home.driverConfig(db.profile))) dbmcp().driver(db, db.profile);
         dbmcp().toml(name, ConnectionConfig.create(name, environment, db.profile, url, account(read), write == null ? null : account(write), permissions).toToml());
@@ -149,14 +149,14 @@ final class UserHome {
 
     private static Account account(Login l) { return new Account(l.user, l.password == null ? SecretKind.NONE : SecretKind.VAULT, List.of(), false); }
 
-    /** 注文が20件入ったSQLite。 */
+    /** A SQLite database with 20 orders. */
     static void sqliteOrders(Path file) throws Exception {
         Files.createDirectories(file.getParent());
         TestDb.SQLITE.run("jdbc:sqlite:" + file, "", "", "CREATE TABLE orders (id integer PRIMARY KEY, memo text)", "CREATE VIEW v AS SELECT id FROM orders",
                 "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20) INSERT INTO orders SELECT i, 'メモ' || i FROM n");
     }
 
-    /** 読むだけの利用者 reader と、管理者 sa のいるH2。 */
+    /** An H2 database with the user reader, who can only read, and the administrator sa. */
     static String h2(Path file) throws Exception {
         String url = "jdbc:h2:" + file;
         TestDb.H2.run(url, "sa", "admin-pw", "CREATE USER reader PASSWORD 'reader-pw'", "CREATE TABLE t (id int PRIMARY KEY, name varchar(20))",
@@ -164,16 +164,16 @@ final class UserHome {
         return url;
     }
 
-    /** サーバーを通すH2。読み取り用アカウントで書き込めないことを試して、確認なしで読めるようにする。 */
+    /** H2 through a server. Tests that the read account cannot write, so that reading needs no confirmation. */
     void h2Server(String name, Path file, Login read, Login write, Map<SqlKind, Permission> permissions) throws Exception {
         connection(name, Environment.DEVELOPMENT, TestDb.H2, h2(file) + ";AUTO_SERVER=TRUE", read, write, permissions);
         try (Tty t = dbmcp("doctor", name, "--write-test")) {
-            t.answer("よいですか.*: ", "y");
+            t.answer("drop it after the test\\?.*: ", "y");
             t.finish(0);
         }
     }
 
-    /** 終わった呼び出しの記録。古い順。 */
+    /** The records of finished calls, oldest first. */
     List<Map<String, Object>> log(String connection) throws Exception {
         List<Map<String, Object>> all = new ArrayList<>();
         for (Path f : files(dbmcp().home.logs())) {

@@ -5,9 +5,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** SQLの読み方の決め方。はっきりしない点は、ありうる読み方をすべて返す。 */
+/** How to read the SQL. Where this is uncertain, returns all possible readings. */
 public enum Dialect {
-    /** 接続するたびに standard_conforming_strings を on にするので、読み方は1つに決まる。 */
+    /** There is only one reading, because standard_conforming_strings is turned on for every connection. */
     POSTGRESQL {
         @Override List<Reading> readings(String sql) {
             return List.of(new Reading(Backslash.NONE, false, false, true, true, false, true, false, false, true, false));
@@ -18,7 +18,7 @@ public enum Dialect {
             return List.of(new Reading(Backslash.NONE, false, false, false, false, false, false, true, true, false, false));
         }
     },
-    /** [ ] の読み方は、接続URLの MODE で変わる。ほかの細かい点は、版による違いも考えて両方を試す。 */
+    /** How [ ] is read depends on MODE in the connection URL. For other details, both readings are tried, in case versions differ. */
     H2 {
         @Override List<Reading> readings(String sql) {
             boolean[] both = {false, true}, one = {false};
@@ -29,7 +29,7 @@ public enum Dialect {
             return r;
         }
     },
-    /** \ の効き方は、サーバーの sql_mode で変わる。 */
+    /** The effect of \ depends on the server's sql_mode. */
     MYSQL {
         @Override List<Reading> readings(String sql) {
             List<Reading> r = new ArrayList<>();
@@ -40,7 +40,7 @@ public enum Dialect {
     },
     UNKNOWN {
         @Override List<Reading> readings(String sql) {
-            // 書き方が出てこないものは、どちらに読んでも同じなので1通りにする。
+            // If a notation does not appear, both readings are the same, so use only one.
             String upper = sql.toUpperCase(Locale.ROOT);
             boolean[] both = {false, true}, one = {false};
             Backslash[] backslashes = upper.indexOf('\\') < 0 ? new Backslash[] {Backslash.NONE} : Backslash.values();

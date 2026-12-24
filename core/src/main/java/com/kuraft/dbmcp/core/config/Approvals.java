@@ -20,7 +20,7 @@ import java.util.TreeSet;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 
-/** 人が承認した設定の印と、doctor --write-test の結果。鍵がないと作れない。 */
+/** Proof of the settings that a person approved, and the results of doctor --write-test. Neither can be made without the key. */
 public final class Approvals {
     private static final TypeReference<TreeMap<String, Map<String, Object>>> TYPE = new TypeReference<>() {};
 
@@ -30,14 +30,14 @@ public final class Approvals {
 
     public Approvals(Home home) { this.home = home; }
 
-    /** 設定の中身を表す文字列。同じ設定なら、いつも同じになる。 */
+    /** A string that represents the content of the settings. The same settings always give the same string. */
     public static String fingerprint(Entry e) { return Frames.JSON.writeValueAsString(sorted(e.config().canonical(e.driver()))); }
 
     public void check(Key key, Entry e) throws DbmcpException {
         Map<String, Object> saved = read("approvals.json").get(e.name());
         String now = fingerprint(e);
-        if (saved == null) throw changed(e, "接続先 " + e.name() + " の設定は、まだ承認されていません");
-        if (!same(key.mac("approval", now), saved.get("mac"))) throw changed(e, "接続先 " + e.name() + " の設定が、承認した内容から変わっています");
+        if (saved == null) throw changed(e, "The settings of connection " + e.name() + " have not been approved yet");
+        if (!same(key.mac("approval", now), saved.get("mac"))) throw changed(e, "The settings of connection " + e.name() + " have changed since they were approved");
     }
 
     public void approve(Key key, Entry e) throws IOException {
@@ -45,7 +45,7 @@ public final class Approvals {
         put("approvals.json", e.name(), Map.of("mac", key.mac("approval", now), "approved", now));
     }
 
-    /** 承認した内容との違い。前の内容が信用できなければ、今の内容を全部並べる。 */
+    /** How the settings differ from what was approved. If the earlier content cannot be trusted, lists all of the current content. */
     public List<String> differences(Key key, Entry e) {
         Map<String, Object> saved = read("approvals.json").get(e.name());
         Map<String, String> before = new TreeMap<>(), now = new TreeMap<>();
@@ -76,7 +76,7 @@ public final class Approvals {
                 "mac", key.mac("write-test", tested(e, t))));
     }
 
-    /** URL、アカウント、jarのどれかが変わっていれば、前の試験は使えないので null。 */
+    /** If the URL, the account or a jar has changed, the earlier test does not count, so this is null. */
     public WriteTest writeTest(Key key, Entry e) {
         Map<String, Object> m = read("write-tests.json").get(e.name());
         if (m == null) return null;
@@ -112,7 +112,7 @@ public final class Approvals {
         });
     }
 
-    /** 読めなければ、承認も試験もなかったものとして扱う。 */
+    /** If the file cannot be read, acts as if there were no approvals or tests. */
     private TreeMap<String, Map<String, Object>> read(String file) {
         Path p = home.state().resolve(file);
         try {

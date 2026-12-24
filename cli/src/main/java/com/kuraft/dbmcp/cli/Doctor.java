@@ -41,45 +41,45 @@ final class Doctor {
         this.out = out;
     }
 
-    /** UNKNOWN は、権限の一覧からは分からず、--write-test でも試していないもの。 */
+    /** UNKNOWN means that the list of permissions does not tell and --write-test has not been run either. */
     enum Account { READ_ONLY, UNVERIFIED, UNKNOWN, FAILED }
 
-    /** 表は作らず、書き込みもしない。 */
+    /** Creates no table and writes nothing. */
     Account check(String name) {
         store.settings().problems().forEach(p -> out.accept("✗ settings.toml: " + p));
         try {
             Entry e = store.connection(name);
-            out.accept("✓ 設定ファイルを読めました（" + e.config().environment().label + "、ドライバ " + e.config().driver() + "）");
+            out.accept("✓ Read the settings file (" + e.config().environment().label + ", driver " + e.config().driver() + ")");
             Key key = Key.load(store.settings().keyFile());
-            if (!SecureFiles.isPrivate(home.root())) out.accept("! " + home.display(home.root()) + " を、本人以外も読める状態です。権限を本人だけにしてください");
+            if (!SecureFiles.isPrivate(home.root())) out.accept("! Others can read " + home.display(home.root()) + ". Restrict its permissions to yourself");
             new Approvals(home).check(key, e);
-            out.accept("✓ 設定は承認済みです");
+            out.accept("✓ The settings are approved");
             try (WorkerPool pool = pool()) {
                 Map<String, Object> r = pool.use(e, Use.READ, w -> w.call(Map.of("type", "check"), LIMIT));
-                out.accept("✓ 接続できました: " + r.get("product") + " " + first(r.get("productVersion")) + " / " + r.get("driver") + " " + first(r.get("driverVersion")));
-                out.accept("verified".equals(r.get("readOnlyTransaction")) ? "✓ 読み取り専用のトランザクションになることを確かめました"
-                        : "- この製品では、読み取り専用のトランザクションになったかを確かめられません");
+                out.accept("✓ Connected: " + r.get("product") + " " + first(r.get("productVersion")) + " / " + r.get("driver") + " " + first(r.get("driverVersion")));
+                out.accept("verified".equals(r.get("readOnlyTransaction")) ? "✓ Verified that transactions are read-only"
+                        : "- For this product, DB MCP cannot verify that transactions are read-only");
                 Object readOnly = r.get("accountReadOnly");
                 List<?> findings = r.get("findings") instanceof List<?> f ? f : List.of();
                 WriteTest t = new Approvals(home).writeTest(key, e);
                 if (!writing(pool, e, t)) return Account.FAILED;
                 if (Boolean.TRUE.equals(readOnly)) {
-                    out.accept(findings.isEmpty() ? "✓ 読み取り用アカウントには、書き込む権限がありません" : "✓ 書き込めないことを確かめました。" + findings.getFirst());
+                    out.accept(findings.isEmpty() ? "✓ The read account has no permission to write" : "✓ Verified that it cannot write. " + findings.getFirst());
                     return Account.READ_ONLY;
                 }
                 if (readOnly == null && t != null && t.readRefused()) {
-                    out.accept("✓ 読み取り用アカウントで書き込めないことを、--write-test で確かめてあります");
+                    out.accept("✓ --write-test has verified that the read account cannot write");
                     return Account.READ_ONLY;
                 }
-                out.accept("! 読み取り用アカウントで書き込めないことを、確かめられませんでした");
-                findings.forEach(x -> out.accept("    " + x.toString().replace("<名前>", name)));
-                out.accept(e.config().read().allowUnverified() ? "  allow_unverified = true なので、確認なしで読みます"
-                        : "  このままでも使えますが、読み取りのたびに確認のフォームが出ます");
+                out.accept("! Could not verify that the read account cannot write");
+                findings.forEach(x -> out.accept("    " + x.toString().replace("<name>", name)));
+                out.accept(e.config().read().allowUnverified() ? "  allow_unverified = true, so DB MCP reads without confirmation"
+                        : "  You can use it as it is, but the confirmation form appears for every read");
                 return readOnly == null && t == null ? Account.UNKNOWN : Account.UNVERIFIED;
             }
         } catch (DbmcpException x) {
             out.accept("✗ " + Service.describe(x).replaceFirst("\n.*", ""));
-            if (x.command != null) out.accept("  次のコマンドで直せます: " + x.command);
+            if (x.command != null) out.accept("  This command can fix it: " + x.command);
             return Account.FAILED;
         } catch (IOException x) {
             out.accept("✗ " + x.getMessage());
@@ -87,28 +87,28 @@ final class Doctor {
         }
     }
 
-    /** 書き込み用アカウントでつないでみる。つなげなければ false。 */
+    /** Tries to connect with the write account. False if that fails. */
     private boolean writing(WorkerPool pool, Entry e, WriteTest t) {
         boolean allowed = e.config().permissions().entrySet().stream().anyMatch(p -> p.getKey() != SqlKind.READ && p.getValue() != Permission.DENY);
         if (e.config().write() == null) {
-            if (allowed) out.accept("! 書き込みを許していますが、書き込み用のアカウントがないので書き込めません。db-mcp connection write " + e.name() + " で登録できます");
+            if (allowed) out.accept("! Writing is allowed, but there is no write account, so DB MCP cannot write. Register one with db-mcp connection write " + e.name());
             return true;
         }
         try {
             Map<String, Object> r = pool.use(e, Use.WRITE, w -> w.call(Map.of("type", "checkWrite"), LIMIT));
-            out.accept("✓ 書き込み用アカウントで接続できました" + (allowed ? "" : "。ただし、権限の設定で書き込みを禁止しています"));
+            out.accept("✓ Connected with the write account" + (allowed ? "" : ". However, the permissions in the settings forbid writing"));
             Map<?, ?> can = (Map<?, ?>) r.get("reversible");
             Object data = can.get("data") == null ? t == null ? null : (Object) t.rollbackWorks() : can.get("data");
-            out.accept(Boolean.TRUE.equals(data) ? "✓ データの変更は、件数が合わなければ取り消せます"
-                    : data == null ? "- データの変更を取り消せるかは、分かりません。db-mcp doctor " + e.name() + " --write-test で確かめられます（開発と検証だけ）。それまでは、危険な変更として扱います"
-                    : "! データの変更を取り消せないので、危険な変更として扱います");
-            if (!Boolean.TRUE.equals(can.get("schema"))) out.accept("- 表定義の変更は、この製品では取り消せません");
-            if (r.get("findings") instanceof List<?> f) f.forEach(x -> out.accept("! 書き込み用アカウント: " + x));
-            if (e.config().environment() == Environment.PRODUCTION) out.accept("! 本番の接続先に、書き込み用アカウントがあります。このアカウントがDB MCPを通さずに使われることは、完全には防げません");
+            out.accept(Boolean.TRUE.equals(data) ? "✓ Data changes can be rolled back if the row count does not match"
+                    : data == null ? "- It is not known whether data changes can be rolled back. Check with db-mcp doctor " + e.name() + " --write-test (development and staging only). Until then, they are treated as risky changes"
+                    : "! Data changes cannot be rolled back, so they are treated as risky changes");
+            if (!Boolean.TRUE.equals(can.get("schema"))) out.accept("- Schema changes cannot be rolled back in this product");
+            if (r.get("findings") instanceof List<?> f) f.forEach(x -> out.accept("! Write account: " + x));
+            if (e.config().environment() == Environment.PRODUCTION) out.accept("! A production connection has a write account. DB MCP cannot fully prevent this account from being used without going through DB MCP");
             return true;
         } catch (DbmcpException x) {
-            out.accept("✗ 書き込み用アカウント: " + Service.describe(x).replaceFirst("\n.*", ""));
-            if (x.command != null) out.accept("  次のコマンドで直せます: " + x.command);
+            out.accept("✗ Write account: " + Service.describe(x).replaceFirst("\n.*", ""));
+            if (x.command != null) out.accept("  This command can fix it: " + x.command);
             return false;
         }
     }
@@ -117,19 +117,19 @@ final class Doctor {
 
     private WorkerPool pool() { return new WorkerPool(home, workerJar, new Secrets(store), LIMIT); }
 
-    /** 使い捨ての表を作り、書き込みの拒否、取り消し、準備だけの検査を試す。 */
+    /** Creates a temporary table and tests refused writes, rollbacks and checks that only prepare the SQL. */
     boolean writeTest(String name, Terminal t) throws DbmcpException, IOException {
         Entry e = store.connection(name);
         Key key = Key.load(store.settings().keyFile());
         Approvals approvals = new Approvals(home);
         approvals.check(key, e);
-        if (e.config().environment() == Environment.PRODUCTION) throw new Stop("環境が本番なので、--write-test は実行しません");
+        if (e.config().environment() == Environment.PRODUCTION) throw new Stop("The environment is production, so --write-test does not run");
         if (e.config().write() == null)
-            throw new Stop("--write-test には、表を作れるアカウントが要ります。\n" + home.display(home.connectionConfig(name)) + " に [write] を足して db-mcp connection review " + name + " を実行するか、db-mcp connection write " + name + " で登録してください");
+            throw new Stop("--write-test needs an account that can create tables.\nEither add [write] to " + home.display(home.connectionConfig(name)) + " and run db-mcp connection review " + name + ", or register it with db-mcp connection write " + name);
         byte[] random = new byte[4];
         new SecureRandom().nextBytes(random);
         String table = "db_mcp_test_" + java.util.HexFormat.of().formatHex(random);
-        if (!t.confirm("接続先 " + name + "（" + e.config().environment().label + "）に、使い捨ての表 " + table + " を作り、試した後に消します。よいですか", false)) throw new Stop("やめました");
+        if (!t.confirm("Create a temporary table " + table + " on connection " + name + " (" + e.config().environment().label + ") and drop it after the test?", false)) throw new Stop("Stopped");
 
         try (WorkerPool pool = pool()) {
             step(pool, e, Use.WRITE, "create", table);
@@ -140,21 +140,21 @@ final class Doctor {
                 List<String> passed = List.of("insert", "update", "delete", "create").stream().filter(k -> refused.get(k) == null).toList();
                 boolean others = writable instanceof List<?> l && !l.isEmpty();
                 readRefused = passed.isEmpty() && !others;
-                out.accept(readRefused ? "✓ 読み取り用アカウントでの書き込みは、すべて拒否されました"
-                        : !passed.isEmpty() ? "! 読み取り用アカウントで書き込めてしまいました: " + String.join("、", passed) : "! 読み取り用アカウントに、書き込める表があります: " + writable);
-                if (readRefused && writable == null) out.accept("  この製品では、ほかの表の権限までは調べられませんでした");
+                out.accept(readRefused ? "✓ All writes with the read account were refused"
+                        : !passed.isEmpty() ? "! The read account was able to write: " + String.join(", ", passed) : "! The read account can write to some tables: " + writable);
+                if (readRefused && writable == null) out.accept("  For this product, DB MCP could not check the permissions on other tables");
                 rollback = Integer.valueOf(1).equals(step(pool, e, Use.WRITE, "rollback", table).get("rows"));
-                // 読み取り用アカウントが書けていれば件数が変わるので、作り直さずに前の件数と比べられない。
-                out.accept(rollback ? "✓ 書き込みを取り消せました" : passed.isEmpty() ? "! 書き込みを取り消しても残りました" : "- 取り消しは確かめられませんでした");
+                // If the read account was able to write, the count has changed and cannot be compared with the earlier one without creating the table again.
+                out.accept(rollback ? "✓ A write was rolled back" : passed.isEmpty() ? "! A write remained after it was rolled back" : "- Rollback could not be tested");
                 Map<String, Object> p = step(pool, e, Use.WRITE, "prepare", table);
                 prepare = rollback && Integer.valueOf(1).equals(p.get("rows")) && p.get("badColumn") != null;
-                out.accept(prepare ? "✓ 準備だけでは実行されず、列名の間違いも見つかりました" : "- 実行前の検査は、この接続先では使いません");
+                out.accept(prepare ? "✓ Preparing the SQL did not run it, and found a wrong column name" : "- The check before running is not used on this connection");
             } finally {
                 try {
                     step(pool, e, Use.WRITE, "drop", table);
-                    out.accept("✓ 使い捨ての表を消しました");
+                    out.accept("✓ Dropped the temporary table");
                 } catch (DbmcpException x) {
-                    out.accept("✗ 使い捨ての表 " + table + " を消せませんでした。手で消してください: " + x.getMessage());
+                    out.accept("✗ The temporary table " + table + " could not be dropped. Drop it by hand: " + x.getMessage());
                 }
             }
             approvals.saveWriteTest(key, e, new WriteTest(readRefused, rollback, prepare));

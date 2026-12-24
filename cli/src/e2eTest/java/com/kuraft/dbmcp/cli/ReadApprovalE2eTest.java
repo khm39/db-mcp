@@ -20,7 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** 読む前の確認と、「このセッション中は許可」。 */
+/** Confirmation before reading, and "Allow for this session". */
 class ReadApprovalE2eTest {
     private static final String TOOL = "execute_sql_query";
     private static final Map<String, Object> SELECT = arguments("connectionId", "dev-pg", "queryText", "SELECT 1");
@@ -44,7 +44,7 @@ class ReadApprovalE2eTest {
         server = new McpServer(home);
         server.reply = Reply.ONCE;
         server.ok(TOOL, SELECT);
-        assertEquals(List.of("once", "deny"), McpServer.choices(server.forms.getLast()), "会話の番号が分からなければ、「セッション中」は出さない");
+        assertEquals(List.of("once", "deny"), McpServer.choices(server.forms.getLast()), "\"for this session\" is not offered if the conversation is not known");
         server.ok(TOOL, SELECT);
         assertEquals(2, server.forms.size());
         server.reply = Reply.CLOSE;
@@ -59,19 +59,19 @@ class ReadApprovalE2eTest {
         server.ok(TOOL, SELECT, new Turn("t1", "S1"));
         assertEquals(List.of("once", "session", "deny"), McpServer.choices(server.forms.getLast()));
         server.ok(TOOL, SELECT, new Turn("t2", "S1"));
-        assertEquals(1, server.forms.size(), "セッション中は尋ねない");
+        assertEquals(1, server.forms.size(), "does not ask during the session");
 
         server.reply = Reply.DENY;
         server.fails("APPROVAL_DECLINED", TOOL, SELECT, new Turn("t3", null));
-        assertEquals(2, server.forms.size(), "フックの知らせがなければ、許可を使わない");
+        assertEquals(2, server.forms.size(), "without a report from the hook, the permission is not used");
         server.fails("APPROVAL_DECLINED", TOOL, SELECT, new Turn("t4", "S2"));
-        assertEquals(3, server.forms.size(), "ほかの会話では、許可を使わない");
+        assertEquals(3, server.forms.size(), "in another conversation, the permission is not used");
         server.hook("end", "S1", null);
         server.fails("APPROVAL_DECLINED", TOOL, SELECT, new Turn("t5", "S1"));
-        assertEquals(4, server.forms.size(), "会話が終われば、許可も終わる");
+        assertEquals(4, server.forms.size(), "the permission ends with the conversation");
     }
 
-    /** フックのないアプリでは、AIが sync_session を呼んでも、「このセッション中は許可」は出ない。 */
+    /** In an app without hooks, "Allow for this session" does not appear even if the AI calls sync_session. */
     @Test void sessionPermissionNeedsAnAppThatNumbersItsCalls() throws Exception {
         postgres(Permission.ASK);
         server = new McpServer(home);
@@ -84,20 +84,20 @@ class ReadApprovalE2eTest {
     @Test void appsThatCannotAskNeverRunWhatNeedsConfirmation() throws Exception {
         postgres(Permission.ASK);
         server = new McpServer(home, false);
-        assertTrue(server.fails("APPROVAL_UNAVAILABLE", TOOL, SELECT).contains("このアプリは確認のフォームに対応していません"));
+        assertTrue(server.fails("APPROVAL_UNAVAILABLE", TOOL, SELECT).contains("this app does not support confirmation forms"));
         server.close();
         server = new McpServer(home);
         server.reply = Reply.DECLINE;
-        assertTrue(server.fails("APPROVAL_DECLINED", TOOL, SELECT).contains("アプリが確認のフォームを出さずに断りました"));
+        assertTrue(server.fails("APPROVAL_DECLINED", TOOL, SELECT).contains("the app declined without showing the confirmation form"));
     }
 
-    /** AIがフックのふりをして、ほかの会話の許可を使うことはできない。 */
+    /** The AI cannot pretend to be the hook to use the permission of another conversation. */
     @Test void aiCannotCallTheHookTool() throws Exception {
         server = new McpServer(home);
         server.fails("NOT_PERMITTED", "sync_session", arguments("event", "call", "claudeSessionId", "S1", "toolUseId", "x"), new Turn("toolu_ai", null));
     }
 
-    /** 設定を直すと、人が端末で承認するまで使えない。サーバーは動かしたままでよい。 */
+    /** Edited settings cannot be used until a person approves them in a terminal. The server can keep running. */
     @Test void editedSettingsStopTheConnectionUntilApproved() throws Exception {
         postgres(Permission.ALLOW);
         server = new McpServer(home);
@@ -106,7 +106,7 @@ class ReadApprovalE2eTest {
         Files.writeString(file, Files.readString(file).replace("\nread = \"allow\"", "\nread = \"ask\""));
         server.fails("CONFIG_CHANGED", TOOL, SELECT);
         try (Tty t = home.dbmcp("connection", "review", "dev-pg")) {
-            t.answer("承認しますか.*: ", "y");
+            t.answer("Approve these settings\\?.*: ", "y");
             t.finish(0);
         }
         assertEquals(0, server.forms.size());

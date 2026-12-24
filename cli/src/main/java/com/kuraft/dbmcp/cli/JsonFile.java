@@ -24,28 +24,28 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** ほかのアプリの設定ファイル。知らない形なら触らず、書く前に控えを取る。 */
+/** Another app's settings file. Leaves forms it does not know alone, and makes a copy before writing. */
 final class JsonFile {
-    /** 直し方が分からない形なので、触らない。 */
+    /** The file has a form that DB MCP does not know how to change, so it is left alone. */
     static final class UnusableException extends Exception {
         UnusableException(String message) { super(message, null, false, false); }
 
-        UnusableException in(Path file) { return new UnusableException(file + " は、" + getMessage()); }
+        UnusableException in(Path file) { return new UnusableException(file + ": " + getMessage()); }
     }
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     final Path path;
-    /** 直すときは、これを書き換えてから save を呼ぶ。 */
+    /** To change the file, modify this and then call save. */
     final ObjectNode root;
     private final byte[] before;
 
-    /** ファイルがなければ、空の設定として読む。 */
+    /** If the file does not exist, reads it as empty settings. */
     JsonFile(Path path) throws IOException, UnusableException {
         this.path = path;
         this.before = read();
         try {
-            // Windowsのエディタなどが、先頭に見えない印（BOM）を付けることがある。
+            // Editors on Windows and other programs sometimes add an invisible mark (BOM) at the start.
             this.root = parse(before == null ? "" : decode(before).replaceFirst("^\\uFEFF", ""));
         } catch (UnusableException e) {
             throw e.in(path);
@@ -54,12 +54,12 @@ final class JsonFile {
 
     private byte[] read() throws IOException { return Files.exists(path) ? Files.readAllBytes(path) : null; }
 
-    /** UTF-8でない字を読み替えると、書き戻したときに、ほかの設定の字が壊れる。 */
+    /** Replacing characters that are not UTF-8 would damage other settings when the file is written back. */
     private static String decode(byte[] content) throws UnusableException {
         try {
             return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content)).toString();
         } catch (CharacterCodingException e) {
-            throw new UnusableException("文字コードがUTF-8ではありません");
+            throw new UnusableException("The file is not encoded in UTF-8");
         }
     }
 
@@ -67,9 +67,9 @@ final class JsonFile {
         try {
             JsonNode n = text.isBlank() ? JSON.createObjectNode() : JSON.readTree(text);
             if (n instanceof ObjectNode o) return o;
-            throw new UnusableException("中身が { } の形ではありません");
+            throw new UnusableException("The content is not in the form { }");
         } catch (JacksonException e) {
-            throw new UnusableException("正しいJSONではありません（" + e.getLocation().getLineNr() + "行目）");
+            throw new UnusableException("This is not valid JSON (line " + e.getLocation().getLineNr() + ")");
         }
     }
 
@@ -79,24 +79,24 @@ final class JsonFile {
                 .withSeparators(Separators.createDefaultInstance().withObjectNameValueSpacing(Separators.Spacing.AFTER))).writeValueAsString(node) + "\n";
     }
 
-    /** その名前の { } を返す。なければ足す。 */
+    /** Returns the { } with this name. Adds it if there is none. */
     static ObjectNode object(ObjectNode parent, String key) throws UnusableException {
         JsonNode n = parent.get(key);
         if (n == null) return parent.putObject(key);
         if (n instanceof ObjectNode o) return o;
-        throw new UnusableException(key + " の形が、知っているものと違います");
+        throw new UnusableException(key + " has a form that DB MCP does not know");
     }
 
     void save(Consumer<String> out) throws IOException {
-        if (!Arrays.equals(before, read())) throw new Stop("確認の間に、ほかのプログラムが " + path + " を書き換えました。このファイルには何も書いていません。もう一度実行してください");
-        // 別の場所への書き込みにならないように、リンクなら本物のほうを書き換える。
+        if (!Arrays.equals(before, read())) throw new Stop("Another program changed " + path + " during the confirmation. Nothing was written to this file. Run the command again");
+        // If this is a link, change the real file, so that nothing is written to a different place.
         Path file = before == null ? path : path.toRealPath();
         Files.createDirectories(file.getParent());
         Set<PosixFilePermission> permissions = null;
         if (before != null) {
             Path backup = file.resolveSibling(path.getFileName() + ".db-mcp-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".bak");
             Files.copy(file, backup, StandardCopyOption.COPY_ATTRIBUTES);
-            out.accept("控え: " + backup);
+            out.accept("Copy: " + backup);
             if (Files.getFileAttributeView(file, PosixFileAttributeView.class) != null) permissions = Files.getPosixFilePermissions(file);
         }
         SecureFiles.write(file, text(root));

@@ -42,7 +42,7 @@ class StdioTransportTest {
             try {
                 for (String line; (line = reader.readLine()) != null; ) replies.add(line);
             } catch (IOException e) {
-                // 終わった。
+                // It has ended.
             }
         });
         transport = new StdioTransport(McpJsonDefaults.getMapper(), new PipedInputStream(client, 1 << 16), out);
@@ -54,7 +54,7 @@ class StdioTransportTest {
                     } catch (InterruptedException e) {
                         throw new IllegalStateException(e);
                     }
-                    return CallToolResult.builder().addTextContent("終わり").build();
+                    return CallToolResult.builder().addTextContent("done").build();
                 })).build();
         serving = Thread.ofPlatform().daemon().start(transport::serve);
         send("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}");
@@ -78,7 +78,7 @@ class StdioTransportTest {
     private String reply(String id) throws InterruptedException {
         while (true) {
             String r = replies.poll(5, TimeUnit.SECONDS);
-            assertNotNull(r, "答えがない: " + id);
+            assertNotNull(r, "no reply: " + id);
             if (r.contains("\"id\":" + id)) return r;
         }
     }
@@ -98,25 +98,25 @@ class StdioTransportTest {
         assertFalse(second.requested());
         assertTrue(transport.busy());
         release.countDown();
-        assertTrue(reply("\"二\"").contains("終わり"));
+        assertTrue(reply("\"二\"").contains("done"));
         send("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}");
         String next = replies.poll(5, TimeUnit.SECONDS);
-        assertTrue(next.contains("\"id\":3"), "中断した依頼には答えない: " + next);
+        assertTrue(next.contains("\"id\":3"), "an interrupted request gets no reply: " + next);
     }
 
     @Test void skipsBrokenLinesAndFinishesTheLastReply() throws Exception {
         reply("0");
         send("");
-        send("{ これはJSONではない");
+        send("{ not JSON");
         send("[]");
         call("1");
         called.take();
         client.close();
         serving.join(5000);
-        assertFalse(serving.isAlive(), "標準入力が閉じたら終わる");
-        assertTrue(transport.busy(), "まだ答えていない");
+        assertFalse(serving.isAlive(), "ends when standard input is closed");
+        assertTrue(transport.busy(), "there is no reply yet");
         release.countDown();
-        assertTrue(reply("1").contains("終わり"));
+        assertTrue(reply("1").contains("done"));
         for (int i = 0; i < 100 && transport.busy(); i++) Thread.sleep(10);
         assertFalse(transport.busy());
     }

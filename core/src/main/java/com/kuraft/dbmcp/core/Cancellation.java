@@ -3,12 +3,12 @@ package com.kuraft.dbmcp.core;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 1回の呼び出しを、途中でやめるための合図。AIの cancel_sql_query と、利用者の中断（Esc）の両方で使う。 */
+/** The signal to stop a call partway. Used both by the AI's cancel_sql_query and when the user interrupts (Esc). */
 public final class Cancellation {
     private final List<Runnable> actions = new ArrayList<>();
     private boolean requested;
 
-    /** やめるよう頼む。頼んだことが済むまで戻らないので、待てない所では別のスレッドから呼ぶ。 */
+    /** Asks the call to stop. Returns only after the requested actions are done, so call it from another thread where waiting is not possible. */
     public void cancel() {
         List<Runnable> now;
         synchronized (this) {
@@ -19,7 +19,7 @@ public final class Cancellation {
         now.forEach(Runnable::run);
     }
 
-    /** やめるよう頼まれたときに行うこと。もう頼まれていれば、すぐに別のスレッドで行う。 */
+    /** What to do when asked to stop. If that has already happened, runs right away in another thread. */
     public void onCancel(Runnable action) {
         synchronized (this) {
             if (!requested) {
@@ -33,6 +33,6 @@ public final class Cancellation {
     public synchronized boolean requested() { return requested; }
 
     public void check() throws DbmcpException {
-        if (requested()) throw new DbmcpException(ErrorCode.CANCELLED, "実行する前に止めました");
+        if (requested()) throw new DbmcpException(ErrorCode.CANCELLED, "Stopped before running");
     }
 }

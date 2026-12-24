@@ -24,7 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 
-/** 1つの接続先に対する依頼を順に実行する。呼び出しごとに新しい接続を開く。 */
+/** Runs the requests for one connection in order. Opens a new database connection for each call. */
 final class Session {
     private Driver driver;
     private Profile profile;
@@ -32,7 +32,7 @@ final class Session {
     private String password = "";
     private final Properties properties = new Properties();
 
-    // 取り消しは別のスレッドから届く。
+    // Cancellations arrive from another thread.
     private final Object lock = new Object();
     private final java.util.Set<Object> cancelled = new java.util.HashSet<>();
     private final java.util.Set<Object> pending = new java.util.HashSet<>();
@@ -51,12 +51,12 @@ final class Session {
             s = Objects.equals(id, currentId) ? currentStatement : null;
         }
         if (s == null) return;
-        // 取り消しがネットワークで止まっても、次の依頼や終了を読めるように分ける。
+        // Runs separately so that the next request, or the end, can be read even if the cancellation is stuck on the network.
         Thread.ofVirtual().start(() -> {
             try {
                 s.cancel();
             } catch (SQLException | RuntimeException e) {
-                System.err.println("db-mcp-worker: 取り消しを頼めませんでした: " + e.getClass().getSimpleName());
+                System.err.println("db-mcp-worker: could not request the cancellation: " + e.getClass().getSimpleName());
             }
         });
     }
@@ -76,7 +76,7 @@ final class Session {
                 case "change" -> change(request);
                 case "checkWrite" -> checkWrite();
                 case "writeTest" -> writeTest(request);
-                default -> throw new Failure("DRIVER_FAILED", "知らない依頼です: " + request.get("type"));
+                default -> throw new Failure("DRIVER_FAILED", "Unknown request: " + request.get("type"));
             };
         } finally {
             synchronized (lock) {
@@ -90,26 +90,26 @@ final class Session {
 
     private Map<String, Object> hello(Map<String, Object> m) throws Failure {
         if (!Objects.equals(m.get("protocol"), Frames.PROTOCOL))
-            throw new Failure("DRIVER_FAILED", "通信の版が違います。DB MCPを入れ直してください");
-        if (driver != null) throw new Failure("DRIVER_FAILED", "ドライバは読み込み済みです");
+            throw new Failure("DRIVER_FAILED", "The protocol versions differ. Reinstall DB MCP");
+        if (driver != null) throw new Failure("DRIVER_FAILED", "The driver is already loaded");
         List<URL> jars = new ArrayList<>();
         try {
             for (Object o : (List<?>) m.get("jars")) {
                 Map<?, ?> jar = (Map<?, ?>) o;
                 Path path = Path.of((String) jar.get("path"));
-                if (!Files.isRegularFile(path)) throw new Failure("DRIVER_NOT_INSTALLED", "jarがありません: " + path.getFileName());
+                if (!Files.isRegularFile(path)) throw new Failure("DRIVER_NOT_INSTALLED", "The jar is missing: " + path.getFileName());
                 if (!sha256(path).equalsIgnoreCase((String) jar.get("sha256")))
-                    throw new Failure("DRIVER_FAILED", "jarの中身が登録したときと違います: " + path.getFileName());
+                    throw new Failure("DRIVER_FAILED", "The jar is not the same as when it was registered: " + path.getFileName());
                 jars.add(path.toUri().toURL());
             }
-            // 本体側の部品とぶつからないように、jarとJavaの標準だけが見えるようにする。
+            // Only the jars and the Java standard library are visible, so that they do not clash with DB MCP's own libraries.
             URLClassLoader loader = new URLClassLoader(jars.toArray(URL[]::new), ClassLoader.getPlatformClassLoader());
             Thread.currentThread().setContextClassLoader(loader);
             driver = (Driver) loader.loadClass((String) m.get("driverClass")).getDeclaredConstructor().newInstance();
         } catch (Failure e) {
             throw e;
         } catch (IOException | ReflectiveOperationException | ClassCastException | LinkageError e) {
-            throw new Failure("DRIVER_FAILED", "ドライバを読み込めません: " + e);
+            throw new Failure("DRIVER_FAILED", "The driver could not be loaded: " + e);
         }
         profile = Profile.of((String) m.get("profile"));
         Map<String, Object> r = new LinkedHashMap<>();
@@ -119,7 +119,7 @@ final class Session {
     }
 
     private Map<String, Object> configure(Map<String, Object> m) throws Failure {
-        if (driver == null || url != null) throw new Failure("DRIVER_FAILED", "configure の順番が違います");
+        if (driver == null || url != null) throw new Failure("DRIVER_FAILED", "configure was called out of order");
         url = (String) m.get("url");
         profile.accept(url);
         properties.putAll(profile.defaults());
@@ -130,27 +130,27 @@ final class Session {
             password = p;
             properties.setProperty("password", p);
         }
-        // [properties] での上書きより後に置く。
+        // Must come after the overrides from [properties].
         Map<String, String> fixed = "write".equals(m.get("use")) ? profile.writeProperties() : profile.readOnlyProperties();
         properties.stringPropertyNames().stream().filter(k -> fixed.keySet().stream().anyMatch(k::equalsIgnoreCase)).forEach(properties::remove);
         properties.putAll(fixed);
         try {
-            if (!driver.acceptsURL(url)) throw new Failure("CONNECTION_FAILED", "このドライバでは使えない接続URLです");
+            if (!driver.acceptsURL(url)) throw new Failure("CONNECTION_FAILED", "This driver cannot use this connection URL");
         } catch (SQLException e) {
             throw new Failure("CONNECTION_FAILED", hideSecrets(e.getMessage()));
         }
         return Map.of();
     }
 
-    /** 接続を開く。extra はこの1回だけの設定。 */
+    /** Opens a connection. extra holds settings for this time only. */
     private Connection open(Map<String, String> extra) throws Failure {
-        if (url == null) throw new Failure("DRIVER_FAILED", "接続の設定が届いていません");
+        if (url == null) throw new Failure("DRIVER_FAILED", "The connection settings have not arrived");
         Properties p = new Properties();
         p.putAll(properties);
         p.putAll(extra);
         try {
             Connection c = driver.connect(url, p);
-            if (c == null) throw new Failure("CONNECTION_FAILED", "このドライバでは使えない接続URLです");
+            if (c == null) throw new Failure("CONNECTION_FAILED", "This driver cannot use this connection URL");
             return c;
         } catch (SQLException e) {
             throw new Failure("CONNECTION_FAILED", hideSecrets(message(e)) + profile.hint(e), e.getSQLState(), e.getErrorCode());
@@ -159,7 +159,7 @@ final class Session {
 
     interface Work<T> { T run(Connection c) throws SQLException, Failure; }
 
-    /** 読み取り専用のトランザクションの中で実行し、いつも取り消して閉じる。 */
+    /** Runs the work in a read-only transaction, and always rolls back and closes. */
     private <T> T readOnly(Map<String, String> extra, Work<T> work) throws Failure {
         Connection c = open(extra);
         try {
@@ -175,18 +175,18 @@ final class Session {
 
     Failure sqlFailure(SQLException e) {
         synchronized (lock) {
-            if (cancelled.contains(currentId)) return new Failure("CANCELLED", "取り消しました", e.getSQLState(), e.getErrorCode());
+            if (cancelled.contains(currentId)) return new Failure("CANCELLED", "Cancelled", e.getSQLState(), e.getErrorCode());
         }
         return new Failure("SQL_ERROR", hideSecrets(message(e)), e.getSQLState(), e.getErrorCode());
     }
 
     void checkCancelled() throws Failure {
         synchronized (lock) {
-            if (cancelled.contains(currentId)) throw new Failure("CANCELLED", "取り消しました");
+            if (cancelled.contains(currentId)) throw new Failure("CANCELLED", "Cancelled");
         }
     }
 
-    /** 確定を始めたら、取り消しの頼みはもう受けない。 */
+    /** Once the commit starts, requests to cancel are no longer accepted. */
     void beforeCommit() throws Failure {
         synchronized (lock) {
             checkCancelled();
@@ -216,7 +216,7 @@ final class Session {
                         r = Values.read(rs, maxRows, maxBytes, maxValueChars, profile.typedByValue());
                     }
                 } else {
-                    throw new Failure("SQL_ERROR", "結果の行を返さないSQLでした。変更は取り消しました");
+                    throw new Failure("SQL_ERROR", "The SQL did not return a result set. Any changes were rolled back");
                 }
                 r.put("warnings", profile.warnings(c, s).stream().limit(10).map(w -> Values.cut(hideSecrets(w), 500)).toList());
                 return r;
@@ -224,7 +224,7 @@ final class Session {
         });
     }
 
-    /** DBに準備だけさせて、列名や文法の間違いを見つける。実行はしない。 */
+    /** Makes the database only prepare the SQL, to find wrong column names and syntax errors. Does not run it. */
     private Map<String, Object> prepare(Map<String, Object> m) throws Failure {
         return readOnly(profile.prepareProperties(), c -> {
             try (PreparedStatement s = c.prepareStatement((String) m.get("sql"))) {
@@ -235,7 +235,7 @@ final class Session {
                 try {
                     r.put("parameterCount", s.getParameterMetaData().getParameterCount());
                 } catch (SQLException e) {
-                    // パラメータの情報を返せないドライバもある。文の間違いは上で見つかる。
+                    // Some drivers cannot return information about the parameters. Mistakes in the SQL are found above.
                     r.put("parameterCount", null);
                 }
                 return r;
@@ -275,7 +275,7 @@ final class Session {
         }
     }
 
-    /** 書き込み用アカウントでつなぎ、何を取り消せるかを調べる。何も変えない。 */
+    /** Connects with the write account and checks what can be rolled back. Changes nothing. */
     private Map<String, Object> checkWrite() throws Failure {
         Connection c = open(Map.of());
         try {
@@ -296,19 +296,19 @@ final class Session {
         try {
             if (!c.getAutoCommit()) c.rollback();
         } catch (SQLException | RuntimeException ignored) {
-            // 接続が切れていれば、DBの側で取り消される。
+            // If the connection is gone, the database rolls back by itself.
         }
         try {
             c.close();
         } catch (SQLException | RuntimeException ignored) {
-            // 閉じられなくても、結果は変わらない。
+            // A failure to close does not change the result.
         }
     }
 
-    /** doctor --write-test だけが使う。使い捨ての表のほかには触れない。 */
+    /** Used only by doctor --write-test. Touches nothing but its temporary table. */
     private Map<String, Object> writeTest(Map<String, Object> m) throws Failure {
         String table = (String) m.get("table");
-        if (table == null || !table.matches("db_mcp_test_[a-z0-9]{8}")) throw new Failure("DRIVER_FAILED", "試験用の表の名前が違います");
+        if (table == null || !table.matches("db_mcp_test_[a-z0-9]{8}")) throw new Failure("DRIVER_FAILED", "Wrong name for the test table");
         try (Connection c = open(Map.of())) {
             return WriteTest.run(c, String.valueOf(m.get("step")), table);
         } catch (SQLException e) {
@@ -318,7 +318,7 @@ final class Session {
 
     private static String message(SQLException e) {
         String text = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage().strip();
-        // 接続の失敗では、本当の理由が原因の側にだけ入っていることがある。
+        // When a connection fails, the real reason is sometimes only in the cause.
         for (Throwable t = e.getCause(); t != null; t = t.getCause())
             if (t.getMessage() != null && !text.contains(t.getMessage())) text += " / " + t.getMessage().strip();
         return Values.cut(text, 4000);
@@ -327,7 +327,7 @@ final class Session {
     String hideSecrets(String text) {
         if (text == null) return "";
         if (password.length() >= 3) text = text.replace(password, "***");
-        if (url != null) text = text.replace(url, "(接続URL)");
+        if (url != null) text = text.replace(url, "(connection URL)");
         return text;
     }
 

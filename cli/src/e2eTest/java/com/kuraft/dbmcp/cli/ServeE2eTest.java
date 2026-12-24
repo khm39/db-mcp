@@ -16,7 +16,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** 入れてから使い終わるまで。画面だけで準備し、Claude Codeに登録されたとおりに起動する。 */
+/** From installation to the end of use. Sets everything up from the screen alone, and starts the server the way it was registered with Claude Code. */
 class ServeE2eTest {
     @TempDir Path dir;
 
@@ -25,14 +25,14 @@ class ServeE2eTest {
         Path db = dir.resolve("app.db");
         UserHome.sqliteOrders(db);
         try (Tty t = home.dbmcp("connection", "add")) {
-            t.answer("名前（.*: ", "dev-sqlite");
-            t.answer("番号: ", "1");
-            t.choose("SQLite（ダウンロードする）");
-            t.answer("ダウンロードして登録しますか.*: ", "y");
-            t.answer("DBのファイルの場所.*: ", db.toString());
-            t.answer("番号 \\[1\\]: ", "");
-            t.answer("この接続先を登録しますか.*: ", "y");
-            t.expect("使えるようになりました");
+            t.answer("Name \\(.*: ", "dev-sqlite");
+            t.answer("Number: ", "1");
+            t.choose("SQLite \\(will be downloaded\\)");
+            t.answer("download and register it\\?.*: ", "y");
+            t.answer("Location of the database file.*: ", db.toString());
+            t.answer("Number \\[1\\]: ", "");
+            t.answer("Register this connection\\?.*: ", "y");
+            t.expect("The connection is ready to use");
             t.finish(0);
         }
 
@@ -50,16 +50,16 @@ class ServeE2eTest {
             assertTrue(reply.contains("メモ1"), reply);
 
             List<ProcessHandle> workers = p.descendants().toList();
-            assertFalse(workers.isEmpty(), "ドライバ用プロセスが動いている");
+            assertFalse(workers.isEmpty(), "the driver process is running");
             out.close();
-            assertTrue(p.waitFor(10, TimeUnit.SECONDS), "標準入力が閉じたら終わる");
+            assertTrue(p.waitFor(10, TimeUnit.SECONDS), "ends when standard input is closed");
             assertEquals(0, p.exitValue());
-            for (ProcessHandle w : workers) Await.until("ドライバ用プロセスが残らない", () -> !w.isAlive());
+            for (ProcessHandle w : workers) Await.until("the driver process is gone", () -> !w.isAlive());
         } finally {
             p.destroyForcibly();
         }
         String log = home.withoutTerminal("log", "--connection", "dev-sqlite").out();
-        assertTrue(log.contains("SELECT memo FROM orders") && !log.contains("終わりを記録する前"), log);
+        assertTrue(log.contains("SELECT memo FROM orders") && !log.contains("before its end was recorded"), log);
     }
 
     private static void send(OutputStream out, Map<String, Object> message) throws Exception {

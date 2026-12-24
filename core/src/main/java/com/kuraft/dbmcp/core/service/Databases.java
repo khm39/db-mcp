@@ -13,7 +13,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 
-/** 接続先の設定を読み、人が承認した内容かを確かめ、ドライバ用プロセスに依頼する。 */
+/** Reads the connection settings, checks that a person approved them, and sends requests to the driver process. */
 final class Databases implements AutoCloseable {
     private static final Duration QUEUE_LIMIT = Duration.ofSeconds(30);
 
@@ -29,7 +29,7 @@ final class Databases implements AutoCloseable {
 
     private Key key() throws DbmcpException { return Key.load(store.settings().keyFile()); }
 
-    /** 承認はまだ確かめていない。DBにつなぐ前に checkApproved を呼ぶ。 */
+    /** The approval has not been checked yet. Call checkApproved before connecting to the database. */
     Entry entry(String connectionId) throws DbmcpException { return store.connection(connectionId); }
 
     void checkApproved(Entry e) throws DbmcpException { approvals.check(key(), e); }
@@ -40,19 +40,19 @@ final class Databases implements AutoCloseable {
         return e;
     }
 
-    /** doctor --write-test の結果。なければ null。 */
+    /** The result of doctor --write-test, or null. */
     Approvals.WriteTest writeTest(Entry e) throws DbmcpException { return approvals.writeTest(key(), e); }
 
     Map<String, Object> read(Caller caller, Entry e, Map<String, Object> request) throws DbmcpException { return call(caller, e, Use.READ, request, () -> {}); }
 
-    /** started は、ドライバ用プロセスに依頼を送ったときに呼ぶ。 */
+    /** started is called when the request has been sent to the driver process. */
     Map<String, Object> call(Caller caller, Entry e, Use use, Map<String, Object> request, Runnable started) throws DbmcpException {
         return use(e, use, w -> w.call(request, timeout(e), caller.cancellation(), started));
     }
 
     static Duration timeout(Entry e) { return Duration.ofSeconds(e.config().limits().timeoutSeconds()); }
 
-    /** 失敗したら、利用者に打ってもらうコマンドを足す。 */
+    /** If it fails, adds the command that the user should type. */
     <T> T use(Entry e, Use use, WorkerPool.Work<T> work) throws DbmcpException {
         try {
             return pool.use(e, use, work);

@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ActivityLogTest {
-    /** ほかのファイルが混ざった日があっても、ほかの古い日を消す。 */
+    /** Even if one day contains other files, deletes the other old days. */
     @Test void purgesEveryOldDay(@TempDir Path dir) throws Exception {
         Home home = new Home(dir.resolve("home"));
         home.create();
@@ -25,6 +25,6 @@ class ActivityLogTest {
         try (var files = Files.walk(home.changes())) {
             assertEquals(java.util.List.of(recent.resolve("a.jsonl")), files.filter(p -> p.toString().endsWith(".jsonl")).toList());
         }
-        try (var days = Files.list(home.changes())) { assertEquals(6, days.count(), "ほかのファイルには触れない"); }
+        try (var days = Files.list(home.changes())) { assertEquals(6, days.count(), "other files are left alone"); }
     }
 }

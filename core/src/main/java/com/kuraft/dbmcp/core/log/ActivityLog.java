@@ -14,8 +14,8 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 /**
- * 1回の呼び出しを、1行のJSONで logs に残す。プロセスごとに別のファイルへ書く。
- * 変更のパラメータと変更前の行はDBの中身なので、changes の別のファイルに分け、短い間だけ残す。
+ * Records each call in logs as one line of JSON. Each process writes to its own file.
+ * The parameters of changes and the earlier rows are data from the database, so they go to separate files in changes and are kept only for a short time.
  */
 public final class ActivityLog {
     private final Home home;
@@ -35,7 +35,7 @@ public final class ActivityLog {
         Files.writeString(target, Frames.JSON.writeValueAsString(record) + "\n", StandardOpenOption.APPEND);
     }
 
-    /** 変更1件のファイルを作り、1行目を書く。2行目からの変更前の行は、ドライバ用プロセスが確定の前に書き足す。 */
+    /** Creates the file for one change and writes the first line. The driver process appends the earlier rows from the second line on, before the commit. */
     public Path createChange(String callId, Map<String, ?> firstLine) throws IOException {
         Path target = today(home.changes()).resolve(callId + ".jsonl");
         SecureFiles.write(target, Frames.JSON.writeValueAsString(firstLine) + "\n");
@@ -53,7 +53,7 @@ public final class ActivityLog {
         purge(home.changes(), changeDays);
     }
 
-    /** 保存日数を過ぎた日付のフォルダを消す。日付の名前でないものには触れない。 */
+    /** Deletes the folders for dates past the retention period. Leaves anything whose name is not a date. */
     private static void purge(Path root, int keepDays) {
         LocalDate limit = LocalDate.now().minusDays(keepDays);
         try (DirectoryStream<Path> days = Files.newDirectoryStream(root)) {
@@ -66,17 +66,17 @@ public final class ActivityLog {
                 deleteDay(day);
             }
         } catch (IOException e) {
-            // 消せなくても、読み書きは続けられる。
+            // Reading and writing can go on even if the deletion fails.
         }
     }
 
-    /** ほかのファイルが混ざっていれば、フォルダは残す。 */
+    /** Keeps the folder if it contains other files. */
     private static void deleteDay(Path day) {
         try (Stream<Path> files = Files.list(day)) {
             for (Path f : files.filter(f -> f.toString().endsWith(".jsonl")).toList()) Files.deleteIfExists(f);
             Files.deleteIfExists(day);
         } catch (IOException e) {
-            // 1日分を消せなくても、ほかの日は消す。
+            // If one day cannot be deleted, still delete the others.
         }
     }
 }

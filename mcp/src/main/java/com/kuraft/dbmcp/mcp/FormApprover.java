@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** MCPのフォームで人に確認する。 */
+/** Asks a person for confirmation with an MCP form. */
 final class FormApprover implements Approver {
     private final McpSyncServerExchange exchange;
 
@@ -21,18 +21,18 @@ final class FormApprover implements Approver {
 
     @Override public Answer ask(String message, boolean offerSession) {
         List<Map<String, Object>> choices = new ArrayList<>();
-        choices.add(Map.of("const", "once", "title", "今回だけ許可"));
-        if (offerSession) choices.add(Map.of("const", "session", "title", "このセッション中は許可"));
-        choices.add(Map.of("const", "deny", "title", "拒否"));
-        // 初めから選んでおくことはしない。
+        choices.add(Map.of("const", "once", "title", "Allow once"));
+        if (offerSession) choices.add(Map.of("const", "session", "title", "Allow for this session"));
+        choices.add(Map.of("const", "deny", "title", "Deny"));
+        // Nothing is selected in advance.
         Map<String, Object> schema = Map.of("type", "object", "required", List.of("decision"),
-                "properties", Map.of("decision", Map.of("type", "string", "title", "この操作を許可しますか", "oneOf", choices)));
+                "properties", Map.of("decision", Map.of("type", "string", "title", "Allow this operation?", "oneOf", choices)));
         ElicitResult r;
         try {
             r = exchange.createElicitation(ElicitRequest.builder(message, schema).build());
         } catch (RuntimeException e) {
-            // 時間切れ、または相手が途中でいなくなった。どちらも実行しない。
-            System.err.println("db-mcp: 確認の答えがありませんでした: " + e.getClass().getSimpleName());
+            // It timed out, or the app went away. Do not run it in either case.
+            System.err.println("db-mcp: there was no answer to the confirmation: " + e.getClass().getSimpleName());
             return Answer.NO_ANSWER;
         }
         if (r.action() == ElicitResult.Action.DECLINE) return Answer.DECLINED;

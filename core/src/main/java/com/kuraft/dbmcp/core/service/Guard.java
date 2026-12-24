@@ -24,16 +24,16 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.locks.ReentrantLock;
 
-/** してよい操作かを決める。必要なら、人に確認する。決めた結果は、記録の decision に書く。 */
+/** Decides whether an operation is allowed, and asks a person if needed. Writes the outcome to decision in the record. */
 final class Guard {
-    /** フォームの1行の幅。Claude Codeのフォームは3行までなので、折り返さない長さにする。 */
+    /** The width of one line in the form. The form in Claude Code shows at most 3 lines, so keep it short enough not to wrap. */
     private static final int LINE = 74;
 
     private final Databases databases;
     private final Accounts accounts;
     private final Sessions sessions;
     private final Home home;
-    /** フォームは1つずつ出す。 */
+    /** Shows one form at a time. */
     private final ReentrantLock form = new ReentrantLock(true);
 
     Guard(Databases databases, Accounts accounts, Sessions sessions) {
@@ -49,16 +49,16 @@ final class Guard {
         for (SqlKind k : kinds)
             if (permission(e, k) == Permission.DENY) {
                 record.put("decision", "deny");
-                throw new DbmcpException(ErrorCode.NOT_PERMITTED, "接続先 " + e.name() + " では「" + k.label + "」が禁止されています");
+                throw new DbmcpException(ErrorCode.NOT_PERMITTED, "Connection " + e.name() + " does not allow this kind of operation: " + k.label);
             }
     }
 
-    /** 確認なしで読んでよいか。人には尋ねない。 */
+    /** Whether reading needs no confirmation. Does not ask anyone. */
     boolean readsFreely(Caller caller, Entry e) {
         return permission(e, SqlKind.READ) == Permission.ALLOW || granted(caller, e, Set.of(SqlKind.READ), Approvals.fingerprint(e));
     }
 
-    /** 読み取りの内容。sql が null なら、表の情報など決まった読み取りで、what に説明を入れる。 */
+    /** What to read. If sql is null, it is a fixed read such as table information, and what describes it. */
     record Reading(String what, String sql, List<Object> parameters) {
         static Reading fixed(String what) { return new Reading(what, null, List.of()); }
     }
@@ -76,13 +76,13 @@ final class Guard {
             return;
         }
         requireForm(caller, record);
-        // 間違ったSQLのために人を呼ばない。
+        // Do not bother a person with wrong SQL.
         if (reading.sql != null && accounts.canPrepare(e)) databases.read(caller, e, Map.of("type", "prepare", "sql", reading.sql));
-        ask(caller, e, new Question(Set.of(SqlKind.READ), "読み取りを実行します" + (unverified ? "（書き込めないアカウントとは未確認）" : ""), reading.what,
+        ask(caller, e, new Question(Set.of(SqlKind.READ), "Run a read" + (unverified ? " (the account might be able to write)" : ""), reading.what,
                 reading.sql, List.of(reading.parameters), null, List.of()), fingerprint, record);
     }
 
-    /** この会話で、すべての種類が許可済みか。危険な変更と表定義の変更は、いつも確認する。 */
+    /** Whether all kinds are already allowed in this conversation. Risky changes and schema changes are always confirmed. */
     boolean granted(Caller caller, Entry e, Set<SqlKind> kinds, String fingerprint) {
         return kinds.stream().allMatch(k -> sessionable(k) && sessions.granted(caller.session(), e.name(), k, fingerprint));
     }
@@ -92,30 +92,30 @@ final class Guard {
     void requireForm(Caller caller, Map<String, Object> record) throws DbmcpException {
         if (caller.approver().available()) return;
         record.put("decision", "unavailable");
-        throw new DbmcpException(ErrorCode.APPROVAL_UNAVAILABLE, "この操作には利用者の確認が要りますが、このアプリは確認のフォームに対応していません");
+        throw new DbmcpException(ErrorCode.APPROVAL_UNAVAILABLE, "This operation needs the user's confirmation, but this app does not support confirmation forms");
     }
 
     /**
-     * 人への確認。action は何をするか。sql は全文を見せるSQLで、なければ null にして target に対象の説明を入れる。
-     * warnings は、試したときにDBが返した知らせ。
+     * A question to a person. action is what will be done. sql is shown in full. If there is none, it is null and target describes the target.
+     * warnings are the messages that the database returned when the change was tried.
      */
     record Question(Set<SqlKind> kinds, String action, String target, String sql, List<List<Object>> parameterSets, String reason, List<String> warnings) {
         String message(Entry e, String file) {
-            String head = e.name() + "（" + e.config().environment().label + "）で" + action;
-            // 行数などの大事な部分は、知らせのために切らない。
-            String withWarning = warnings.isEmpty() ? head : Text.oneLine(head + "。" + warnings.getFirst(), LINE);
+            String head = e.name() + " (" + e.config().environment().label + "): " + action;
+            // Do not cut important parts such as the row count to make room for a message.
+            String withWarning = warnings.isEmpty() ? head : Text.oneLine(head + ". " + warnings.getFirst(), LINE);
             if (withWarning.startsWith(head)) head = withWarning;
             String message = head + "\n" + Text.oneLine(sql == null ? target : sql, LINE);
             if (file == null) return message;
-            return message + "\nSQLの全文" + (warnings.isEmpty() ? "" : "とDBの知らせ" + warnings.size() + "件") + ": " + file;
+            return message + "\nFull SQL" + (warnings.isEmpty() ? "" : " and " + warnings.size() + (warnings.size() == 1 ? " DB message" : " DB messages")) + ": " + file;
         }
 
         String file(Entry e) {
-            StringBuilder b = new StringBuilder("-- 接続先: ").append(e.name()).append('\n');
-            if (reason != null) b.append("-- 理由: ").append(comment(reason)).append('\n');
-            warnings.forEach(w -> b.append("-- DBの知らせ: ").append(comment(w)).append('\n'));
+            StringBuilder b = new StringBuilder("-- Connection: ").append(e.name()).append('\n');
+            if (reason != null) b.append("-- Reason: ").append(comment(reason)).append('\n');
+            warnings.forEach(w -> b.append("-- Message from the database: ").append(comment(w)).append('\n'));
             for (List<Object> set : parameterSets)
-                if (!set.isEmpty()) b.append("-- パラメータ: ").append(Frames.JSON.writeValueAsString(set)).append('\n');
+                if (!set.isEmpty()) b.append("-- Parameters: ").append(Frames.JSON.writeValueAsString(set)).append('\n');
             return b.append(sql).append('\n').toString();
         }
 
@@ -127,7 +127,7 @@ final class Guard {
         form.lock();
         try {
             caller.cancellation().check();
-            // 待っている間に、前の答えで許可されたかもしれない。
+            // An earlier answer may have allowed this while it was waiting.
             if (granted(caller, e, q.kinds, fingerprint)) {
                 record.put("decision", "session");
                 return;
@@ -142,22 +142,22 @@ final class Guard {
                 case NO_ANSWER -> "noAnswer";
             });
             caller.cancellation().check();
-            if (answer == Answer.DENIED) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "利用者が許可しませんでした");
-            if (answer == Answer.DECLINED) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "利用者が断ったか、アプリが確認のフォームを出さずに断りました");
-            if (answer == Answer.NO_ANSWER) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "利用者の答えがありませんでした");
+            if (answer == Answer.DENIED) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "The user did not allow it");
+            if (answer == Answer.DECLINED) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "Either the user declined, or the app declined without showing the confirmation form");
+            if (answer == Answer.NO_ANSWER) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "The user did not answer");
             if (answer == Answer.SESSION && offerSession) q.kinds.forEach(k -> sessions.grant(caller.session(), e.name(), k, fingerprint));
         } catch (IOException x) {
-            throw new DbmcpException(ErrorCode.INTERNAL_ERROR, "承認待ちのSQLを保存できません: " + x.getMessage());
+            throw new DbmcpException(ErrorCode.INTERNAL_ERROR, "The SQL waiting for confirmation could not be saved: " + x.getMessage());
         } finally {
             form.unlock();
             deletePending(file);
         }
-        // 答えを待つ間に設定が変わっていたら、承認した内容とは別のものになる。
+        // If the settings changed while waiting for the answer, this is no longer what was approved.
         if (!Approvals.fingerprint(databases.approved(e.name())).equals(fingerprint))
-            throw new DbmcpException(ErrorCode.CONFIG_CHANGED, "確認の間に、接続先の設定が変わりました。もう一度実行してください", "db-mcp connection review " + e.name());
+            throw new DbmcpException(ErrorCode.CONFIG_CHANGED, "The connection's settings changed during the confirmation. Run it again", "db-mcp connection review " + e.name());
     }
 
-    /** 答えを待つ。待つ間に止められたら、フォームが開いたままでも待つのをやめる。 */
+    /** Waits for the answer. If stopped while waiting, gives up even if the form is still open. */
     private static Answer answer(Caller caller, String message, boolean offerSession) {
         CompletableFuture<Answer> answer = new CompletableFuture<>();
         caller.cancellation().onCancel(() -> answer.complete(Answer.NO_ANSWER));
@@ -165,14 +165,14 @@ final class Guard {
             try {
                 answer.complete(caller.approver().ask(message, offerSession));
             } catch (RuntimeException x) {
-                System.err.println("db-mcp: 確認のフォームを出せませんでした: " + x);
+                System.err.println("db-mcp: could not show the confirmation form: " + x);
                 answer.complete(Answer.NO_ANSWER);
             }
         });
         return answer.join();
     }
 
-    // ---- 承認待ちのSQLのファイル ----
+    // ---- Files with the SQL waiting for confirmation ----
 
     private Path savePending(String text) throws IOException {
         Path p = home.pending().resolve(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".sql");
@@ -185,17 +185,17 @@ final class Guard {
         try {
             Files.deleteIfExists(file);
         } catch (IOException x) {
-            // 次の起動時に片付ける。
+            // Cleaned up at the next start.
         }
     }
 
-    /** 前の起動のときに残ったものを消す。同時に動くほかのDB MCPのものは残す。 */
+    /** Deletes what was left from earlier runs. Keeps the files of other DB MCP processes that are running at the same time. */
     void cleanUp() {
         Instant old = Instant.now().minus(1, ChronoUnit.HOURS);
         try (DirectoryStream<Path> files = Files.newDirectoryStream(home.pending(), "*.sql")) {
             for (Path f : files) if (Files.getLastModifiedTime(f).toInstant().isBefore(old)) Files.deleteIfExists(f);
         } catch (IOException e) {
-            // 残っていても動きには影響しない。
+            // What remains does not affect how DB MCP works.
         }
     }
 }

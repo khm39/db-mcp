@@ -24,7 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** DBを変えるツールと、変更の前の承認フォーム。試験ごとに、新しいDBとサーバーを使う。 */
+/** The tools that change a database, and the confirmation form before a change. Each test uses a new database and server. */
 class ChangeToolsE2eTest {
     private static final Login NOBODY = new Login("", null), READER = new Login("reader", "reader-pw"), SA = new Login("sa", "admin-pw");
 
@@ -73,31 +73,31 @@ class ChangeToolsE2eTest {
         assertEquals(1, preview.get("changedRowCount"), preview.toString());
         assertEquals(false, preview.get("committed"), preview.toString());
         assertEquals(1, ((List<?>) preview.get("sampleRows")).size(), preview.toString());
-        assertFalse(preview.get("sampleRows").toString().contains("変えた"), "変わる前の行を見せる");
-        assertEquals(before, rows(server.query(name, look)), "下見では変わらない");
+        assertFalse(preview.get("sampleRows").toString().contains("変えた"), "shows the row before the change");
+        assertEquals(before, rows(server.query(name, look)), "a preview changes nothing");
 
-        server.fails("ROW_COUNT_MISMATCH", "execute_sql_change", with(change, "expectedRowCount", 2, "reason", "試験"));
-        assertEquals(before, rows(server.query(name, look)), "見込みと違えば変えない");
-        server.fails("PREVIEW_REQUIRED", "execute_sql_change", with(change, "expectedRowCount", 1, "reason", "試験"));
+        server.fails("ROW_COUNT_MISMATCH", "execute_sql_change", with(change, "expectedRowCount", 2, "reason", "test"));
+        assertEquals(before, rows(server.query(name, look)), "nothing changes if the count is not as expected");
+        server.fails("PREVIEW_REQUIRED", "execute_sql_change", with(change, "expectedRowCount", 1, "reason", "test"));
         server.ok("preview_sql_change", change);
-        assertEquals(true, server.ok("execute_sql_change", with(change, "expectedRowCount", 1, "reason", "試験")).get("committed"));
+        assertEquals(true, server.ok("execute_sql_change", with(change, "expectedRowCount", 1, "reason", "test")).get("committed"));
         assertEquals(List.of(List.of("変えた")), rows(server.query(name, look)));
-        assertEquals(0, server.forms.size(), "確認なしで変えられる接続先");
+        assertEquals(0, server.forms.size(), "this connection allows changes without confirmation");
     }
 
     @Test void severalParameterSetsAndTheLog() throws Exception {
         sqlite();
         server = new McpServer(home);
         Map<String, Object> r = server.ok("execute_sql_change", arguments("connectionId", "dev-sqlite", "queryText", "INSERT INTO orders (memo) VALUES (?)",
-                "queryParameterSets", List.of(List.of("a"), List.of("b")), "expectedRowCount", 2, "reason", "試験"));
+                "queryParameterSets", List.of(List.of("a"), List.of("b")), "expectedRowCount", 2, "reason", "test"));
         assertEquals(List.of(List.of(21), List.of(22)), ((Map<?, ?>) r.get("generatedKeys")).get("rows"), r.toString());
         server.fails("INVALID_ARGUMENT", "execute_sql_change", arguments("connectionId", "dev-sqlite", "queryText", "DELETE FROM orders WHERE id = 1", "reason", "x"));
         server.fails("INVALID_ARGUMENT", "execute_sql_change", arguments("connectionId", "dev-sqlite", "queryText", "DELETE FROM orders WHERE id = ?",
                 "queryParameterSets", List.of(1), "expectedRowCount", 1, "reason", "x"));
 
         String log = home.withoutTerminal("log", "--connection", "dev-sqlite").out();
-        assertTrue(log.contains("理由: 試験") && log.contains("2行を変更") && log.contains("値と変更前の行: ~/.db-mcp/changes/"), log);
-        assertFalse(log.contains("終わりを記録する前"), log);
+        assertTrue(log.contains("Reason: test") && log.contains("changed rows: 2") && log.contains("Parameters and earlier rows: ~/.db-mcp/changes/"), log);
+        assertFalse(log.contains("before its end was recorded"), log);
     }
 
     @Test void riskyChangesAskEveryTime() throws Exception {
@@ -106,13 +106,13 @@ class ChangeToolsE2eTest {
         server = new McpServer(home);
         server.fails("APPROVAL_DECLINED", "execute_sql_change", arguments("connectionId", "dev-sqlite", "queryText", "DELETE FROM orders", "expectedRowCount", 20, "reason", "x"));
         assertEquals(1, server.forms.size());
-        assertTrue(server.forms.getLast().message().contains("20 行"), server.forms.getLast().message());
+        assertTrue(server.forms.getLast().message().contains("20 rows"), server.forms.getLast().message());
         assertEquals(List.of(List.of(20)), rows(server.query("dev-sqlite", "SELECT count(*) FROM orders")));
 
         server.fails("PREVIEW_UNAVAILABLE", "preview_sql_change", arguments("connectionId", "dev-h2", "queryText", "DROP TABLE t"));
         server.fails("APPROVAL_DECLINED", "execute_sql_change", arguments("connectionId", "dev-h2", "queryText", "DROP TABLE t", "reason", "x"));
         assertEquals(2, server.forms.size());
-        assertTrue(server.forms.getLast().message().contains(" 行が消えます。取り消せません"), server.forms.getLast().message());
+        assertTrue(server.forms.getLast().message().contains(" lost. Cannot undo"), server.forms.getLast().message());
         assertEquals(1, rows(server.query("dev-h2", "SELECT id FROM t")).size());
     }
 
@@ -123,7 +123,7 @@ class ChangeToolsE2eTest {
         assertEquals(0, server.forms.size());
     }
 
-    private static final Map<String, Object> ONE_ORDER = arguments("connectionId", "dev-pg", "queryText", "UPDATE orders SET status = 'e2e' WHERE id = 1", "expectedRowCount", 1, "reason", "試験の変更");
+    private static final Map<String, Object> ONE_ORDER = arguments("connectionId", "dev-pg", "queryText", "UPDATE orders SET status = 'e2e' WHERE id = 1", "expectedRowCount", 1, "reason", "test change");
 
     @Test void allowingForTheSessionAsksOnlyOnce() throws Exception {
         postgres();
@@ -133,32 +133,32 @@ class ChangeToolsE2eTest {
         assertEquals(1, server.forms.size());
         assertEquals(List.of("once", "session", "deny"), McpServer.choices(server.forms.getFirst()));
         server.ok("execute_sql_change", ONE_ORDER, new Turn("w2", "W"));
-        assertEquals(1, server.forms.size(), "セッション中は尋ねない");
+        assertEquals(1, server.forms.size(), "does not ask during the session");
 
         server.fails("TOO_MANY_ROWS", "execute_sql_change", with(ONE_ORDER, "queryText", "UPDATE orders SET status = 'e2e'", "expectedRowCount", 5000), new Turn("w3", "W"));
-        assertEquals(1, server.forms.size(), "上限を超える変更では、人を呼ばない");
+        assertEquals(1, server.forms.size(), "does not bother a person with a change over the limit");
 
         List<Path> kept = UserHome.files(home.dbmcp().home.changes());
         assertEquals(2, kept.size(), kept.toString());
         List<String> lines = Files.readAllLines(kept.getFirst());
         assertEquals("dev-pg", UserHome.json(lines.get(0)).get("connection"), lines.toString());
         assertFalse(((List<?>) UserHome.json(lines.get(1)).get("columns")).isEmpty(), lines.toString());
-        assertTrue(lines.get(2).startsWith("[1,"), "変更前の行: " + lines);
+        assertTrue(lines.get(2).startsWith("[1,"), "the row before the change: " + lines);
     }
 
-    /** フォームに答えないままEscを押すと、何も変えず、フォーム用のファイルも残さない。 */
+    /** Pressing Esc without answering the form changes nothing and leaves no file for the form. */
     @Test void escapeWhileTheFormIsOpen() throws Exception {
         postgres();
         server = new McpServer(home);
         server.reply = Reply.IGNORE;
         Running waiting = server.start("execute_sql_change", ONE_ORDER);
-        Await.until("フォームが出る", () -> {
-            // エラーで終わっていたら、待ち続けずに、その理由を見せる
-            assertFalse(waiting.answered(), () -> "フォームを出さずに答えた: " + waiting.text());
+        Await.until("the form appears", () -> {
+            // If it has ended with an error, show why instead of waiting any longer
+            assertFalse(waiting.answered(), () -> "answered without showing the form: " + waiting.text());
             return server.forms.size() == 1;
         });
         waiting.cancel();
-        Await.until("止まったことを記録する", () -> !home.log("dev-pg").isEmpty());
+        Await.until("the stop is recorded", () -> !home.log("dev-pg").isEmpty());
         Map<String, Object> r = home.log("dev-pg").getLast();
         assertEquals("CANCELLED", r.get("error"), r.toString());
         assertEquals(true, r.get("cancelRequested"), r.toString());
@@ -166,6 +166,6 @@ class ChangeToolsE2eTest {
         try (Stream<Path> pending = Files.list(home.dbmcp().home.pending())) {
             assertEquals(List.of(), pending.toList());
         }
-        assertFalse(waiting.answered(), "中断した依頼には、答えを返さない");
+        assertFalse(waiting.answered(), "an interrupted request gets no reply");
     }
 }

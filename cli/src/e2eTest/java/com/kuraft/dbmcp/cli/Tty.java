@@ -14,7 +14,7 @@ import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 端末でコマンドを動かし、人のように画面を読んで答える。 */
+/** Runs a command in a terminal, and reads the screen and answers like a person. */
 final class Tty implements AutoCloseable {
     private static final Duration PATIENCE = Duration.ofSeconds(60);
 
@@ -34,7 +34,7 @@ final class Tty implements AutoCloseable {
         try (Reader in = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
             for (int n; (n = in.read(buffer)) >= 0; ) append(new String(buffer, 0, n));
         } catch (IOException e) {
-            // コマンドが終わると、端末は読めなくなる
+            // When the command ends, the terminal can no longer be read
         }
         synchronized (this) {
             ended = true;
@@ -47,7 +47,7 @@ final class Tty implements AutoCloseable {
         notifyAll();
     }
 
-    /** 前に見つけた所より後に、その文が出るまで待つ。 */
+    /** Waits until this text appears after the place found last. */
     synchronized MatchResult expect(String pattern) throws InterruptedException {
         long end = System.nanoTime() + PATIENCE.toNanos();
         Matcher m = Pattern.compile(pattern).matcher(screen);
@@ -59,29 +59,29 @@ final class Tty implements AutoCloseable {
                 return found;
             }
             long left = TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime());
-            if (ended || left <= 0) throw new AssertionError("出てこない: " + pattern + "\n----\n" + screen);
+            if (ended || left <= 0) throw new AssertionError("Did not appear: " + pattern + "\n----\n" + screen);
             wait(left);
         }
     }
 
-    /** 尋ねられるのを待って、答えを打つ。 */
+    /** Waits for the question and types the answer. */
     void answer(String question, String reply) throws Exception {
         expect(question);
         process.getOutputStream().write((reply + "\n").getBytes(StandardCharsets.UTF_8));
         process.getOutputStream().flush();
     }
 
-    /** 番号の付いた選択肢から、その文の行を選ぶ。 */
+    /** Chooses the line with this text from the numbered options. */
     void choose(String option) throws Exception {
         String number = expect("(\\d+)\\. " + option).group(1);
-        answer("番号: ", number);
+        answer("Number: ", number);
     }
 
-    /** 終わるまで待ち、画面に出た全部を返す。 */
+    /** Waits for the end and returns everything that appeared on the screen. */
     String finish(int exit) throws Exception {
-        if (!process.waitFor(PATIENCE.toSeconds(), TimeUnit.SECONDS)) throw new AssertionError("終わらない\n----\n" + text());
+        if (!process.waitFor(PATIENCE.toSeconds(), TimeUnit.SECONDS)) throw new AssertionError("Does not end\n----\n" + text());
         reader.join(PATIENCE);
-        if (process.exitValue() != exit) throw new AssertionError("終了コードが " + process.exitValue() + "\n----\n" + text());
+        if (process.exitValue() != exit) throw new AssertionError("The exit code is " + process.exitValue() + "\n----\n" + text());
         return text();
     }
 

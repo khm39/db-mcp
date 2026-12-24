@@ -4,25 +4,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** ドライバ用プロセスが返した、変更の結果。値がないことは、その製品や文では分からないことを表す。 */
+/** The result of a change as returned by the driver process. A missing value means that the product or the statement does not tell. */
 record ChangeReply(Map<String, Object> reply) {
-    /** 確定しなかった理由。expected、approved、limit、unknown のどれかか、null。 */
+    /** Why the change was not committed: expected, approved, limit or unknown. Otherwise null. */
     String stopped() { return (String) reply.get("stopped"); }
 
-    /** DBが返した、変わった行数。 */
+    /** The number of changed rows that the database returned. */
     private Long changedRows() { return number("changedRows"); }
 
-    /** トリガーや外部キーの連動で変わった行数。 */
+    /** The number of rows changed as a side effect, by triggers and foreign keys. */
     Long otherRows() { return number("otherRows"); }
 
-    /** TRUNCATEとDROPで消える行数。 */
+    /** The number of rows that TRUNCATE or DROP deletes. */
     Long emptiedRows() { return number("emptiedRows"); }
 
     private List<?> emptiedTables() { return reply.get("emptiedTables") instanceof List<?> l ? l : List.of(); }
 
     private Long number(String key) { return reply.get(key) instanceof Number n ? n.longValue() : null; }
 
-    /** 上限と比べる行数。 */
+    /** The number of rows to compare with the limit. */
     long affected() {
         long all = 0;
         for (Long n : new Long[] {changedRows(), otherRows(), emptiedRows()}) if (n != null) all += n;
@@ -31,16 +31,16 @@ record ChangeReply(Map<String, Object> reply) {
 
     List<String> warnings() { return reply.get("warnings") instanceof List<?> l ? l.stream().map(String::valueOf).toList() : List.of(); }
 
-    /** 下見で見せる、変わる行の一部。 */
+    /** Some of the affected rows, to show in a preview. */
     Map<?, ?> sample() { return (Map<?, ?>) reply.get("sample"); }
 
-    /** 「3 行（連動してほかに 4 行）」のように、人とAIに見せる件数。言うことがなければ空。 */
+    /** The counts to show to people and the AI. Short, because they go on the first line of the confirmation form, for example "3 rows (plus 4 as a side effect)". Empty if there is nothing to say. */
     String count() {
-        if (changedRows() != null) return changedRows() + " 行" + (otherRows() != null && otherRows() > 0 ? "（連動してほかに " + otherRows() + " 行）" : "");
-        if (reply.get("emptiedTables") == null) return reply.containsKey("emptiedRows") ? "消える行数は不明です" : "";
+        if (changedRows() != null) return Text.rows(changedRows()) + (otherRows() != null && otherRows() > 0 ? " (plus " + otherRows() + " as a side effect)" : "");
+        if (reply.get("emptiedTables") == null) return reply.containsKey("emptiedRows") ? "Unknown row loss" : "";
         if (emptiedTables().isEmpty()) return "";
-        String tables = emptiedTables().size() == 1 ? "" : "（" + emptiedTables().size() + "つの表）";
-        return emptiedRows() == null ? "消える行数は不明です" + tables : emptiedRows() + " 行" + tables + "が消えます";
+        String tables = emptiedTables().size() == 1 ? "" : " in " + emptiedTables().size() + " tables";
+        return (emptiedRows() == null ? "Unknown row loss" : Text.rows(emptiedRows()) + " lost") + tables;
     }
 
     void addCounts(Map<String, Object> m) {
@@ -48,7 +48,7 @@ record ChangeReply(Map<String, Object> reply) {
         if (changedRows() != null) m.put("changedRowCount", changedRows());
         if (otherRows() != null && otherRows() > 0) {
             m.put("otherChangedRowCount", otherRows());
-            warnings.add("トリガーや外部キーの連動などで、ほかに " + otherRows() + " 行が変わります");
+            warnings.add("Rows that also change as a side effect, for example through triggers or foreign keys: " + otherRows());
         }
         if (emptiedRows() != null) m.put("removedRowCount", emptiedRows());
         if (!emptiedTables().isEmpty()) m.put("removedFrom", emptiedTables());
@@ -56,12 +56,12 @@ record ChangeReply(Map<String, Object> reply) {
         if (!warnings.isEmpty()) m.put("warnings", warnings);
     }
 
-    /** RETURNING の行と、自動で付いた番号。 */
+    /** The rows of RETURNING and the generated keys. */
     void addRows(Map<String, Object> m) {
         if (reply.get("returned") instanceof Map<?, ?> r) {
             m.put("columns", r.get("columns"));
             m.put("rows", r.get("rows"));
-            if (r.get("truncatedBy") != null) m.put("rowsOmitted", "RETURNING の行は多いので、一部だけを返しました");
+            if (r.get("truncatedBy") != null) m.put("rowsOmitted", "RETURNING gave too many rows, so only some of them are included");
             m.put("notice", Results.NOTICE);
         }
         if (reply.get("generatedKeys") instanceof Map<?, ?> k && k.get("columns") instanceof List<?> columns && !columns.isEmpty())
@@ -75,7 +75,7 @@ record ChangeReply(Map<String, Object> reply) {
             if (reply.get(key) != null) record.put(key, reply.get(key));
     }
 
-    /** 変更前の行を、いくつファイルに残したか。 */
+    /** How many of the earlier rows were kept in the file. */
     void recordSavedRows(Map<String, Object> record) {
         for (String key : List.of("savedRows", "savedRowsProblem")) if (reply.get(key) != null) record.put(key, reply.get(key));
     }

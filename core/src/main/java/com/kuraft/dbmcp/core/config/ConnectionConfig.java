@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
-/** config/connections/<名前>.toml。keepChanges は、変更のパラメータと変更前の行をファイルに残すか。 */
+/** config/connections/NAME.toml. keepChanges is whether to keep the parameters of changes and the earlier rows in files. */
 public record ConnectionConfig(String name, Environment environment, String driver, String url, Account read, Account write,
         Map<SqlKind, Permission> permissions, Limits limits, Map<String, String> ownLimits, boolean keepChanges, Map<String, String> properties) {
 
@@ -21,7 +21,7 @@ public record ConnectionConfig(String name, Environment environment, String driv
     public enum SecretKind {
         VAULT, COMMAND, NONE;
 
-        /** 設定ファイルと引数で使う名前。 */
+        /** The name used in the settings file and in arguments. */
         @Override public String toString() { return name().toLowerCase(java.util.Locale.ROOT); }
     }
 
@@ -32,7 +32,7 @@ public record ConnectionConfig(String name, Environment environment, String driv
             SecretKind kind = t.choice("secret", SecretKind.class, SecretKind.VAULT);
             List<String> command = t.texts("secret_command");
             if ((kind == SecretKind.COMMAND) == command.isEmpty())
-                t.problem("secret = \"command\" のときだけ、secret_command にコマンドと引数を並べてください");
+                t.problem("Write the command and its arguments in secret_command if secret = \"command\", and only then");
             return new Account(t.has("user") ? t.textOrEmpty("user") : "", kind, command, read && t.bool("allow_unverified", false));
         }
 
@@ -47,7 +47,7 @@ public record ConnectionConfig(String name, Environment environment, String driv
     }
 
     public enum Use {
-        READ("読み取り用"), WRITE("書き込み用");
+        READ("Read account"), WRITE("Write account");
 
         public final String label;
 
@@ -58,7 +58,7 @@ public record ConnectionConfig(String name, Environment environment, String driv
 
     public Account account(Use use) { return use == Use.READ ? read : write; }
 
-    /** 新しく登録する接続先。書いていない設定は初めの値になる。 */
+    /** A connection to register for the first time. Settings that are not given get their default values. */
     public static ConnectionConfig create(String name, Environment environment, String driver, String url, Account read, Account write, Map<SqlKind, Permission> permissions) {
         return new ConnectionConfig(name, environment, driver, url, read, write, permissions, Limits.DEFAULT, Map.of(), true, Map.of());
     }
@@ -75,17 +75,17 @@ public record ConnectionConfig(String name, Environment environment, String driv
         Toml t = Toml.read(file, problems);
         if (!problems.isEmpty()) return null;
         t.allow("name", "environment", "driver", "url", "read", "write", "permissions", "limits", "log", "properties");
-        if (!t.required("name").equals(name)) problems.add("name がファイル名と違います");
-        if (!NAME.matcher(name).matches()) problems.add("名前に使えるのは英数字と - と _ だけです（63文字まで）");
-        if (!t.has("environment")) problems.add("必要な項目がありません: environment");
-        if (!t.has("read")) problems.add("必要な項目がありません: [read]");
+        if (!t.required("name").equals(name)) problems.add("name differs from the file name");
+        if (!NAME.matcher(name).matches()) problems.add("A name can only contain letters, digits, - and _ (up to 63 characters)");
+        if (!t.has("environment")) problems.add("A required item is missing: environment");
+        if (!t.has("read")) problems.add("A required item is missing: [read]");
         String url = t.required("url");
-        if (!url.isEmpty() && !url.startsWith("jdbc:")) problems.add("url は jdbc: で始めてください");
+        if (!url.isEmpty() && !url.startsWith("jdbc:")) problems.add("url must start with jdbc:");
         problems.addAll(urlProblems(url));
         Map<String, String> properties = t.table("properties").strings();
         for (String k : properties.keySet()) {
-            if (SECRET_NAME.matcher(k).find()) problems.add("properties にパスワードらしい項目があります: " + k + "。パスワードは db-mcp connection password で保管してください");
-            if (k.equalsIgnoreCase("user")) problems.add("ユーザー名は [read] か [write] の user に書いてください");
+            if (SECRET_NAME.matcher(k).find()) problems.add("properties has an item that looks like a password: " + k + ". Store passwords with db-mcp connection password");
+            if (k.equalsIgnoreCase("user")) problems.add("Put the user name in user under [read] or [write]");
         }
         Toml p = t.table("permissions");
         Map<SqlKind, Permission> permissions = new EnumMap<>(SqlKind.class);
@@ -101,12 +101,12 @@ public record ConnectionConfig(String name, Environment environment, String driv
 
     public static List<String> urlProblems(String url) {
         if (SECRET_IN_URL.matcher(url).find())
-            return List.of("接続URLにパスワードらしい項目があります。パスワードは db-mcp connection password で保管してください");
-        if (USER_IN_URL.matcher(url).find()) return List.of("接続URLにユーザー名があります。[read] か [write] の user に書いてください");
+            return List.of("The connection URL has an item that looks like a password. Store passwords with db-mcp connection password");
+        if (USER_IN_URL.matcher(url).find()) return List.of("The connection URL has a user name. Put it in user under [read] or [write]");
         return List.of();
     }
 
-    /** 承認の対象になる内容。書き方の違いやコメントは含まない。 */
+    /** The content that is approved. Leaves out differences in notation and comments. */
     public Map<String, Object> canonical(DriverConfig driverConfig) {
         Map<String, Object> m = new TreeMap<>();
         m.put("name", name);
@@ -118,7 +118,7 @@ public record ConnectionConfig(String name, Environment environment, String driv
         permissions.forEach((k, v) -> p.put(k.key, v.key()));
         m.put("permissions", p);
         m.put("limits", new TreeMap<>(ownLimits));
-        // 初めの値のときは書かない。この項目がなかった版で承認した設定を、そのまま使えるようにするため。
+        // Left out when it is the default, so that settings approved in a version without this item can still be used.
         if (!keepChanges) m.put("log", Map.of("keep_changes", false));
         m.put("properties", new TreeMap<>(properties));
         m.put("driver", driver);
@@ -133,11 +133,11 @@ public record ConnectionConfig(String name, Environment environment, String driv
         b.append("driver = ").append(Toml.quote(driver)).append('\n');
         b.append("url = ").append(Toml.quote(url)).append("\n\n[read]\n");
         account(b, read);
-        b.append("allow_unverified = ").append(read.allowUnverified).append("    # true にすると、書き込めないと確かめられなくても確認なしで読む\n");
+        b.append("allow_unverified = ").append(read.allowUnverified).append("    # true reads without confirmation even if the account might be able to write\n");
         if (write != null) b.append('\n').append(writeToml());
         b.append("\n[permissions]                # allow / ask / deny\n");
         permissions.forEach((k, v) -> b.append(k.key).append(" = ").append(Toml.quote(v.key())).append('\n'));
-        if (!keepChanges) b.append("\n[log]\nkeep_changes = false        # 変更のパラメータと、変更前の行を残さない\n");
+        if (!keepChanges) b.append("\n[log]\nkeep_changes = false        # does not keep the parameters of changes or the earlier rows\n");
         if (!properties.isEmpty()) {
             b.append("\n[properties]\n");
             properties.forEach((k, v) -> b.append(Toml.quote(k)).append(" = ").append(Toml.quote(v)).append('\n'));

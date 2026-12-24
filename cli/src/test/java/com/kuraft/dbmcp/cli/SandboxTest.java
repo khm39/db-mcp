@@ -18,7 +18,7 @@ class SandboxTest {
         assertEquals(List.of("\"enabled\": true", "\"allowUnsandboxedCommands\": false", "\"failIfUnavailable\": true"), Sandbox.missing(List.of(none, none)));
         assertEquals(List.of("\"allowUnsandboxedCommands\": false", "\"failIfUnavailable\": true"), Sandbox.missing(List.of(none, sandbox("{\"enabled\":true,\"allowUnsandboxedCommands\":\"x\"}"))));
         assertEquals(List.of(), Sandbox.missing(List.of(none, sandbox(GOOD))));
-        assertEquals(List.of("\"enabled\": true"), Sandbox.missing(List.of(sandbox("{\"enabled\":false}"), sandbox(GOOD))), "組織の設定が優先");
+        assertEquals(List.of("\"enabled\": true"), Sandbox.missing(List.of(sandbox("{\"enabled\":false}"), sandbox(GOOD))), "the organization's settings take priority");
         assertEquals(1, Sandbox.advice(List.of(sandbox(GOOD)), "x").size());
     }
 }

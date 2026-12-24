@@ -31,19 +31,19 @@ class CatalogTest {
         }
     }
 
-    /** 説明ファイルが取れないとき、一緒に要るjarを黙って抜かさずに失敗する。 */
+    /** If a description file is not available, fails instead of silently leaving out jars that are needed. */
     @Test void missingDescriptorIsAnError(@TempDir Path dir) throws Exception {
         Path repo = dir.resolve("repo");
         put(repo, "main", needs("part", ""));
         try (MavenDownload m = new MavenDownload(repo.toUri().toString(), dir.resolve("cache"))) {
             assertThrows(java.io.IOException.class, () -> m.find("g", "main", "1"));
             assertThrows(java.io.IOException.class, () -> m.find("g", "nothing", "1"));
-            put(repo, "part", ""); // あとから取れるようになれば、同じ道具のままで成功する
+            put(repo, "part", ""); // Once it becomes available, the same instance succeeds
             assertEquals(2, m.find("g", "main", "1").artifacts().size());
         }
     }
 
-    /** 一緒に要るjarが、全部一覧に載っていること。Maven Centralにつなぐので、版を上げたときだけ ./gradlew networkTest で流す。 */
+    /** All other required jars are in the list. Connects to Maven Central, so run it with ./gradlew networkTest only after raising a version. */
     @Tag("network")
     @Test void everyCompanionIsPinned(@TempDir Path cache) {
         List<String> problems = Catalog.ALL.parallelStream().map(c -> {

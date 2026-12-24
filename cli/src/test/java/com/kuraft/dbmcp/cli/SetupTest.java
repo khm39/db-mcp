@@ -22,7 +22,7 @@ class SetupTest {
     private Setup setup;
     private final List<String> out = new ArrayList<>();
 
-    /** 権限のルールとフックだけがあり、Claude Codeへの登録がない。 */
+    /** There are only the permission rules and hooks, but no registration with Claude Code. */
     @BeforeEach void onlyRulesAndHooks() throws Exception {
         Home home = new Home(dir.resolve(".db-mcp"));
         settings = Files.createDirectories(dir.resolve(".claude")).resolve("settings.json");
@@ -43,12 +43,12 @@ class SetupTest {
 
     @Test void checkReportsARegistrationThatWasLeftHalfDone() throws Exception {
         assertFalse(setup.check(Set.of(), out::add));
-        assertTrue(out.contains("✗ Claude Codeの設定に足りないものがあります"), out.toString());
+        assertTrue(out.contains("✗ Some settings for Claude Code are missing"), out.toString());
     }
 
     @Test void installFailsWhenTheAppIsNotReady() throws Exception {
         Files.writeString(registrations, "{\"mcpServers\":{\"db-mcp\":{\"command\":\"" + dir.resolve(".db-mcp/bin/db-mcp") + "\",\"args\":[\"serve\"]}}}");
-        assertFalse(setup.install(Set.of(Client.CLAUDE_CODE), (q, fallback) -> true, out::add), "プログラムが置かれていない");
+        assertFalse(setup.install(Set.of(Client.CLAUDE_CODE), (q, fallback) -> true, out::add), "the program is not installed");
         assertTrue(setup.install(Set.of(Client.OTHER), (q, fallback) -> true, out::add));
     }
 
@@ -59,7 +59,7 @@ class SetupTest {
         assertEquals(before, Files.readString(settings));
         setup.remove(Set.of(), yes());
         assertEquals(JsonFile.parse("{}"), JsonFile.parse(Files.readString(settings)));
-        assertEquals(OTHER, Files.readString(registrations), "別のサーバーの登録には触らない");
+        assertEquals(OTHER, Files.readString(registrations), "the registration of the other server is left alone");
     }
 
     @Test void aBrokenFileOfAnotherAppDoesNotTrapTheRegistration() throws Exception {

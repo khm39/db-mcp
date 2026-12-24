@@ -1,6 +1,6 @@
 package com.kuraft.dbmcp.core.config;
 
-/** 厳しい順に並べる。 */
+/** In order from the strictest. */
 public enum Permission {
     DENY, ASK, ALLOW;
 

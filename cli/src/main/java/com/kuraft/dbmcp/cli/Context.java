@@ -13,24 +13,24 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
-/** コマンドが動く場所。設定のフォルダ、人のいる端末、動いているjar。 */
+/** Where a command runs: the settings folder, the terminal with a person and the running jar. */
 record Context(Home home) {
     ConfigStore store() { return new ConfigStore(home); }
 
-    /** 設定のフォルダを作ってから開く。 */
+    /** Creates the settings folder and opens it. */
     ConfigStore ready() throws IOException {
         home.create();
         return store();
     }
 
-    /** 設定を変えるコマンドは、人が端末で打ったときだけ動かす。 */
+    /** Commands that change settings run only when a person types them in a terminal. */
     Terminal terminal() {
         Terminal t = Terminal.real();
-        if (t == null) throw new Stop("このコマンドは、対話できる端末でだけ動きます。自分の端末で打ってください");
+        if (t == null) throw new Stop("This command works only in an interactive terminal. Type it in your own terminal");
         return t;
     }
 
-    /** 動いているjar。開発中に、jarにせずに動かしていれば null。 */
+    /** The running jar. Null if the program was started without a jar during development. */
     static Path runningJar() {
         try {
             Path p = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
@@ -40,10 +40,10 @@ record Context(Home home) {
         }
     }
 
-    /** 中に入っているドライバ用プロセスのjarを取り出す。版が違えば名前も違うので、動いているものを壊さない。 */
+    /** Extracts the jar of the driver process from inside. The name differs for each version, so this never damages one that is running. */
     Path workerJar() throws IOException {
         try (InputStream in = Main.class.getResourceAsStream("/db-mcp-worker.jar")) {
-            if (in == null) throw new IOException("db-mcp-worker.jar が入っていません");
+            if (in == null) throw new IOException("db-mcp-worker.jar is not included");
             byte[] content = in.readAllBytes();
             String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
             Path target = home.app().resolve("db-mcp-worker-" + sha.substring(0, 12) + ".jar");

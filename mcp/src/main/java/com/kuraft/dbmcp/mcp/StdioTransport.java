@@ -25,11 +25,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import reactor.core.publisher.Mono;
 
 /**
- * 標準入出力でのやりとり。1行が1つのメッセージ。
+ * Communicates over standard input and output. Each line is one message.
  *
- * <p>公式SDK 2.2.1の StdioServerTransportProvider は、中断の知らせ（notifications/cancelled）を捨てる。利用者がEscを押しても
- * 変更が確定してしまうので、代わりに使う。知らせは、同じ番号の依頼の Cancellation に伝える。
- * SDK 3.0は自分で中断を扱うので、移るときにこのクラスは消せる。
+ * <p>StdioServerTransportProvider in the official SDK 2.2.1 discards the notification of an interruption (notifications/cancelled). A change would
+ * then be committed even if the user pressed Esc, so this class is used instead. It passes the notification to the Cancellation of the request with the same ID.
+ * SDK 3.0 handles interruptions itself, so this class can be removed when moving to it.
  */
 final class StdioTransport implements McpServerTransportProvider, McpServerTransport {
     private static final String CANCELLED = "notifications/cancelled";
@@ -38,7 +38,7 @@ final class StdioTransport implements McpServerTransportProvider, McpServerTrans
     private final McpJsonMapper json;
     private final BufferedReader in;
     private final OutputStream out;
-    /** 答えをまだ返していない依頼。 */
+    /** The requests that have not been answered yet. */
     private final Map<Object, Cancellation> active = new ConcurrentHashMap<>();
     private McpServerSession session;
 
@@ -48,17 +48,17 @@ final class StdioTransport implements McpServerTransportProvider, McpServerTrans
         this.out = out;
     }
 
-    /** ツールの呼び出しから、その依頼の中断の合図を引く。 */
+    /** From a tool call, finds the signal for interrupting its request. */
     static Cancellation cancellation(McpTransportContext context) {
         return context.get(CONTEXT_KEY) instanceof Cancellation c ? c : new Cancellation();
     }
 
-    /** 相手が標準入力を閉じるまで、読み続ける。 */
+    /** Keeps reading until the app closes standard input. */
     void serve() {
         try {
             for (String line; (line = in.readLine()) != null; ) if (!line.isBlank()) receive(line);
         } catch (IOException e) {
-            System.err.println("db-mcp: 標準入力を読めなくなりました: " + e.getMessage());
+            System.err.println("db-mcp: standard input can no longer be read: " + e.getMessage());
         }
     }
 
@@ -67,7 +67,7 @@ final class StdioTransport implements McpServerTransportProvider, McpServerTrans
         try {
             message = McpSchema.deserializeJsonRpcMessage(json, line);
         } catch (IOException | RuntimeException e) {
-            System.err.println("db-mcp: 読めないメッセージを飛ばしました: " + e.getClass().getSimpleName());
+            System.err.println("db-mcp: skipped a message that could not be read: " + e.getClass().getSimpleName());
             return;
         }
         if (message instanceof JSONRPCNotification n && CANCELLED.equals(n.method())) {
@@ -78,20 +78,20 @@ final class StdioTransport implements McpServerTransportProvider, McpServerTrans
         if (message instanceof JSONRPCRequest r) active.put(r.id(), cancellation);
         session.handle(message)
                 .contextWrite(c -> c.put(McpTransportContext.KEY, McpTransportContext.create(Map.of(CONTEXT_KEY, cancellation))))
-                .subscribe(done -> {}, e -> System.err.println("db-mcp: メッセージを処理できませんでした: " + e));
+                .subscribe(done -> {}, e -> System.err.println("db-mcp: could not handle a message: " + e));
     }
 
     private void cancel(JSONRPCNotification n) {
         Object id = n.params() instanceof Map<?, ?> p ? p.get("requestId") : null;
         Cancellation c = id == null ? null : active.remove(id);
-        // 止まるまで数秒かかることがある。その間も、次のメッセージを読む。
+        // Stopping can take a few seconds. Keep reading the next messages meanwhile.
         if (c != null) Thread.ofVirtual().start(c::cancel);
     }
 
     @Override public Mono<Void> sendMessage(JSONRPCMessage message) { return Mono.fromRunnable(() -> send(message)); }
 
     private void send(JSONRPCMessage message) {
-        // 中断した依頼には、答えを返さない決まり。
+        // By the protocol, an interrupted request gets no reply.
         Object answered = message instanceof JSONRPCResponse r ? r.id() : null;
         if (answered != null && !active.containsKey(answered)) return;
         try {
@@ -103,12 +103,12 @@ final class StdioTransport implements McpServerTransportProvider, McpServerTrans
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } finally {
-            // 書き終わる前に busy が false になると、終わりぎわの答えが途中で切れる。
+            // If busy became false before the writing is done, a reply near the end would be cut off.
             if (answered != null) active.remove(answered);
         }
     }
 
-    /** 答えを返していない依頼があるか。 */
+    /** Whether there are requests that have not been answered. */
     boolean busy() { return !active.isEmpty(); }
 
     @Override public void setSessionFactory(McpServerSession.Factory factory) { session = factory.create(this); }

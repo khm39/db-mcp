@@ -46,7 +46,7 @@ class ClaudeDesktopTest {
         ClaudeDesktop both = app(a, b);
         assertEquals(Registration.MISSING, both.registration());
         App.Plan plan = both.install();
-        assertFalse(Files.exists(b), "見せるだけでは書かない");
+        assertFalse(Files.exists(b), "showing the changes writes nothing");
         String done = Files.readString(a);
         plan.apply(x -> {});
         assertEquals(done, Files.readString(a));
@@ -63,7 +63,7 @@ class ClaudeDesktopTest {
         for (String bad : new String[] {"{\"mcpServers\":", "[]", "{\"mcpServers\": []}"}) {
             Files.writeString(f, bad);
             JsonFile.UnusableException e = assertThrows(JsonFile.UnusableException.class, () -> app(f).install(), bad);
-            assertTrue(e.getMessage().startsWith(f + " は、"), e.getMessage());
+            assertTrue(e.getMessage().startsWith(f + ": "), e.getMessage());
             assertEquals(bad, Files.readString(f));
         }
         Files.writeString(f, "{\"mcpServers\": {\"db-mcp\": {\"command\": \"/other/db-mcp\", \"args\": [\"serve\"]}}}");
@@ -96,7 +96,7 @@ class ClaudeDesktopTest {
         assertEquals(Registration.MISSING, both.registration());
     }
 
-    /** 読めない字を別の字に置き換えて書き戻すと、ほかのサーバーの設定が壊れる。 */
+    /** Replacing characters that cannot be read and writing them back would damage the settings of other servers. */
     @Test void leavesFilesThatAreNotUtf8() throws Exception {
         Path f = dir.resolve(FILE);
         byte[] before = "{\"mcpServers\": {\"x\": {\"command\": \"C:/\u00e9\"}}}".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);

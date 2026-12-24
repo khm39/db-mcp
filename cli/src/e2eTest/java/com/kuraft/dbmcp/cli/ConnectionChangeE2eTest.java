@@ -13,7 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** 登録した接続先の手直し、承認、書き込みの用意。 */
+/** Editing a registered connection by hand, approving it, and setting up writes. */
 class ConnectionChangeE2eTest {
     private static final Login RO = new Login("ro", "ro-secret-pw");
 
@@ -28,7 +28,7 @@ class ConnectionChangeE2eTest {
 
     private void review(String name) throws Exception {
         try (Tty t = home.dbmcp("connection", "review", name)) {
-            t.answer("承認しますか.*: ", "y");
+            t.answer("Approve these settings\\?.*: ", "y");
             t.finish(0);
         }
     }
@@ -45,64 +45,64 @@ class ConnectionChangeE2eTest {
 
         try (Tty t = home.dbmcp("connection", "review", "dev-pg")) {
             t.expect("\\+ limits.max_rows = 5");
-            t.answer("承認しますか.*: ", "y");
+            t.answer("Approve these settings\\?.*: ", "y");
             t.finish(0);
         }
         Output fine = home.withoutTerminal("doctor", "dev-pg");
         assertEquals(0, fine.exit(), fine.out());
-        assertTrue(fine.out().contains("おすすめ: Claude CodeのBashのサンドボックス"), fine.out());
+        assertTrue(fine.out().contains("Recommended: with Claude Code's Bash sandbox"), fine.out());
     }
 
     private Tty write(String name, String user, String password, String choice, String reply) throws Exception {
         Tty t = home.dbmcp("connection", "write", name);
-        t.answer("ユーザー名（.*: ", user);
-        t.answer("番号 \\[1\\]: ", "");
-        t.answer("番号 \\[1\\]: ", choice);
-        t.answer("画面には出ません）: ", password);
+        t.answer("user name \\(.*: ", user);
+        t.answer("Number \\[1\\]: ", "");
+        t.answer("Number \\[1\\]: ", choice);
+        t.answer("not shown on the screen\\): ", password);
         t.expect("\\+ write.user = " + user);
-        t.answer("この設定にしますか.*: ", reply);
+        t.answer("Use these settings\\?.*: ", reply);
         return t;
     }
 
     @Test void writingKeepsWhatThePersonWrote() throws Exception {
         postgres();
-        Files.writeString(file, "# 自分で書いた説明\n" + Files.readString(file).replaceFirst("\nchange = \"deny\"", "\nchange = \"deny\" # 注意") + "\n[limits]\nmax_rows = 5\n");
+        Files.writeString(file, "# My own notes, 自分で書いた説明\n" + Files.readString(file).replaceFirst("\nchange = \"deny\"", "\nchange = \"deny\" # careful") + "\n[limits]\nmax_rows = 5\n");
         review("dev-pg");
         String before = Files.readString(file);
         try (Tty t = write("dev-pg", "rw", "rw-secret-pw", "2", "n")) {
             t.finish(1);
         }
-        assertEquals(before, Files.readString(file), "やめたら元のまま");
+        assertEquals(before, Files.readString(file), "stopping leaves the file as it was");
 
         try (Tty t = write("dev-pg", "rw", "rw-secret-pw", "2", "y")) {
-            t.expect("書き込み用アカウントで接続できました");
+            t.expect("Connected with the write account");
             t.finish(0);
         }
         String after = Files.readString(file);
-        assertTrue(after.startsWith("# 自分で書いた説明\n"), after);
-        assertTrue(after.contains("\nchange = \"ask\" # 注意\n"), after);
+        assertTrue(after.startsWith("# My own notes, 自分で書いた説明\n"), after);
+        assertTrue(after.contains("\nchange = \"ask\" # careful\n"), after);
         assertTrue(after.contains("\nmax_rows = 5\n"), after);
         assertTrue(after.contains("[write]\nuser = \"rw\""), after);
 
         try (Tty t = home.dbmcp("connection", "write", "dev-pg")) {
-            t.expect("登録済みです");
-            t.answer("番号 \\[1\\]: ", "3");
+            t.expect("already registered");
+            t.answer("Number \\[1\\]: ", "3");
             t.finish(0);
         }
-        assertEquals(after, Files.readString(file), "「今のまま変えない」では変わらない");
+        assertEquals(after, Files.readString(file), "\"Leave as it is\" changes nothing");
     }
 
     @Test void writingFromArguments() throws Exception {
         postgres();
         try (Tty t = home.dbmcp("connection", "write", "dev-pg", "--write-user", "rw", "--write-secret", "vault", "--permissions", "write-freely")) {
-            t.answer("書き込み用（rw）のパスワード（画面には出ません）: ", "rw-secret-pw");
-            t.answer("この設定にしますか.*: ", "y");
-            t.expect("書き込み用アカウントで接続できました");
+            t.answer("Write account \\(rw\\) password \\(not shown on the screen\\): ", "rw-secret-pw");
+            t.answer("Use these settings\\?.*: ", "y");
+            t.expect("Connected with the write account");
             t.finish(0);
         }
         assertTrue(Files.readString(file).contains("\nchange = \"allow\""));
         try (Tty t = home.dbmcp("connection", "write", "dev-pg", "--write-user", "other")) {
-            t.expect("登録済みです。変えるときは");
+            t.expect("already registered\\. To change it");
             t.finish(1);
         }
     }
@@ -110,7 +110,7 @@ class ConnectionChangeE2eTest {
     @Test void h2WarnsThatSchemaChangesCannotBeUndone() throws Exception {
         home.connection("dev-h2", DEVELOPMENT, TestDb.H2, UserHome.h2(dir.resolve("h2db")), new Login("reader", "reader-pw"), null, UserHome.READ_ONLY);
         try (Tty t = write("dev-h2", "sa", "admin-pw", "1", "y")) {
-            t.expect("表定義の変更は、この製品では取り消せません");
+            t.expect("Schema changes cannot be rolled back in this product");
             t.finish(0);
         }
     }
@@ -118,37 +118,37 @@ class ConnectionChangeE2eTest {
     @Test void productionCannotBeMadeWritable() throws Exception {
         home.connection("prod", PRODUCTION, TestDb.PG, TestDb.PG.url(), RO, null, UserHome.READ_ONLY);
         try (Tty t = home.dbmcp("connection", "write", "prod")) {
-            t.expect("環境が本番なので");
+            t.expect("The environment is production");
             t.finish(1);
         }
     }
 
-    /** 名前を変えて写した設定は、承認とパスワードの入れ直しをするまで使えない。 */
+    /** Settings copied under another name cannot be used until they are approved and the password is entered again. */
     @Test void copiedSettingsNeedApprovalAndPassword() throws Exception {
         postgres();
         Files.writeString(home.connectionFile("prod"), Files.readString(file).replace("\"dev-pg\"", "\"prod\"").replace("\"development\"", "\"production\""));
         assertEquals(1, home.withoutTerminal("doctor", "prod").exit());
         try (Tty t = home.dbmcp("connection", "review", "prod")) {
-            t.answer("承認しますか.*: ", "y");
-            t.answer("画面には出ません）: ", "ro-secret-pw");
+            t.answer("Approve these settings\\?.*: ", "y");
+            t.answer("not shown on the screen\\): ", "ro-secret-pw");
             t.finish(0);
         }
         Output o = home.withoutTerminal("doctor", "prod");
         assertEquals(0, o.exit(), o.out());
     }
 
-    /** 設定を変えるコマンドは、AIがBashから動かしても働かない。 */
+    /** Commands that change settings do not work even if the AI runs them from Bash. */
     @Test void changesNeedATerminal() throws Exception {
         postgres();
         String before = Files.readString(file);
         for (String command : new String[] {"write", "remove", "review"}) {
             Output o = home.withoutTerminal("connection", command, "dev-pg");
             assertEquals(1, o.exit(), command);
-            assertTrue(o.err().contains("端末でだけ"), o.err());
+            assertTrue(o.err().contains("only in an interactive terminal"), o.err());
         }
         Output all = home.withoutTerminal("connection", "add", "new", "--environment", "development", "--driver", "sqlite", "--file", "/tmp/a.db", "--permissions", "write-freely");
-        assertEquals(1, all.exit(), "値がそろっていても、人の確認が要る");
-        assertTrue(all.err().contains("端末でだけ"), all.err());
+        assertEquals(1, all.exit(), "even with all values given, a person has to confirm");
+        assertTrue(all.err().contains("only in an interactive terminal"), all.err());
         assertEquals(before, Files.readString(file));
     }
 }

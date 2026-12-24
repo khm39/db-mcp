@@ -25,7 +25,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
-/** AIに見せるツールの中身。判定は Guard、変更は Changes、記録は Journal に任せる。 */
+/** What the tools for the AI do. Leaves decisions to Guard, changes to Changes and records to Journal. */
 public final class Service implements AutoCloseable {
     static final int MAX_SQL = 200_000;
 
@@ -48,13 +48,13 @@ public final class Service implements AutoCloseable {
         this.changes = new Changes(databases, accounts, guard, journal, runs);
     }
 
-    /** 起動時の片付け。古い記録と、前に残った承認待ちのSQLを消す。 */
+    /** Cleans up at the start. Deletes old records and any SQL left over from earlier confirmations. */
     public void cleanUp() {
         journal.purge(databases.store.settings());
         guard.cleanUp();
     }
 
-    // ---- ツール ----
+    // ---- Tools ----
 
     public Map<String, Object> listConnections() {
         List<Map<String, Object>> list = new ArrayList<>();
@@ -73,13 +73,13 @@ public final class Service implements AutoCloseable {
                 m.put("canWrite", c.write() != null && c.permissions().entrySet().stream().anyMatch(x -> x.getKey() != SqlKind.READ && x.getValue() != Permission.DENY));
                 try {
                     if (e.driver() == null || !e.driver().installed(databases.store.home()))
-                        problem = describe(new DbmcpException(ErrorCode.DRIVER_NOT_INSTALLED, "ドライバ " + c.driver() + " がありません", "db-mcp driver install " + c.driver()));
+                        problem = describe(new DbmcpException(ErrorCode.DRIVER_NOT_INSTALLED, "The driver " + c.driver() + " is missing", "db-mcp driver install " + c.driver()));
                     else databases.checkApproved(e);
                 } catch (DbmcpException x) {
                     problem = describe(x);
                 }
             } else {
-                problem = "設定に間違いがあります: " + String.join(" / ", e.problems());
+                problem = "The settings contain mistakes: " + String.join(" / ", e.problems());
             }
             m.put("usable", problem == null);
             if (problem != null) m.put("problem", problem);
@@ -87,11 +87,11 @@ public final class Service implements AutoCloseable {
         }
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("connections", list);
-        if (list.isEmpty()) r.put("hint", "接続先がありません。利用者に、端末で db-mcp connection add を打つよう頼んでください");
+        if (list.isEmpty()) r.put("hint", "There are no connections. Ask the user to type db-mcp connection add in a terminal");
         return r;
     }
 
-    /** 決まった検査文だけを流すので、Askでも確認しない。 */
+    /** Runs only fixed checks, so it does not ask for confirmation even with ask. */
     public Map<String, Object> testConnection(Caller caller, String connectionId) throws DbmcpException {
         return journal.logged(caller, connectionId, null, record -> {
             Entry e = databases.approved(connectionId);
@@ -109,7 +109,7 @@ public final class Service implements AutoCloseable {
         });
     }
 
-    /** スキーマや表の情報。request は、ドライバ用プロセスへの metadata の依頼。 */
+    /** Information about schemas and tables. request is the metadata request to the driver process. */
     public Map<String, Object> metadata(Caller caller, String connectionId, String action, Map<String, Object> request) throws DbmcpException {
         return journal.logged(caller, connectionId, null, record -> {
             Entry e = databases.approved(connectionId);
@@ -134,7 +134,7 @@ public final class Service implements AutoCloseable {
             Entry e = databases.approved(connectionId);
             String target = String.join(".", Stream.of(databaseName, schemaName, tableName).filter(Objects::nonNull).toList());
             record.put("target", target);
-            guard.permitRead(caller, e, Guard.Reading.fixed("表のプレビュー: " + target), record);
+            guard.permitRead(caller, e, Guard.Reading.fixed("Table preview: " + target), record);
             Map<String, Object> request = new LinkedHashMap<>();
             request.put("type", "metadata");
             request.put("what", "locate");
@@ -149,24 +149,24 @@ public final class Service implements AutoCloseable {
 
     public Map<String, Object> query(Caller caller, String connectionId, String sql, List<Object> parameters, Integer maxRowCount) throws DbmcpException {
         return journal.logged(caller, connectionId, sql, record -> {
-            if (sql.length() > MAX_SQL) throw new DbmcpException(ErrorCode.INVALID_ARGUMENT, "SQLが長すぎます（" + MAX_SQL + "文字まで）");
+            if (sql.length() > MAX_SQL) throw new DbmcpException(ErrorCode.INVALID_ARGUMENT, "The SQL is too long (up to " + MAX_SQL + " characters)");
             Entry e = databases.entry(connectionId);
             Set<SqlKind> kinds = SqlClassifier.classify(sql, Dialect.ofProfile(e.driver().profile()));
             record.put("kinds", kinds.stream().map(k -> k.key).toList());
             databases.checkApproved(e);
             if (!kinds.equals(Set.of(SqlKind.READ)))
-                throw new DbmcpException(ErrorCode.NOT_A_READ, "読み取りではなく「" + String.join("、", kinds.stream().map(k -> k.label).toList()) + "」のSQLです");
+                throw new DbmcpException(ErrorCode.NOT_A_READ, "This SQL is not a read. Its kind: " + String.join(", ", kinds.stream().map(k -> k.label).toList()));
             guard.permitRead(caller, e, new Guard.Reading(null, sql, parameters), record);
             return run(caller, e, sql, parameters, maxRowCount, record);
         });
     }
 
-    /** 実行して取り消し、変わる行数と、変わる行の一部を返す。 */
+    /** Runs the change and rolls it back, then returns the row count and some of the affected rows. */
     public Map<String, Object> previewChange(Caller caller, String connectionId, String sql, List<List<Object>> parameterSets) throws DbmcpException {
         return journal.logged(caller, connectionId, sql, record -> changes.preview(caller, connectionId, new Changes.Request(sql, parameterSets, null, null), record));
     }
 
-    /** 変更を実行する。expectedRows は、変わるはずの行数の合計。 */
+    /** Runs a change. expectedRows is the total number of rows that should change. */
     public Map<String, Object> change(Caller caller, String connectionId, String sql, List<List<Object>> parameterSets, String reason, Integer expectedRows)
             throws DbmcpException {
         return journal.logged(caller, connectionId, sql, record -> {
@@ -183,7 +183,7 @@ public final class Service implements AutoCloseable {
             Entry e = databases.approved(h.connection());
             if (!Approvals.fingerprint(e).equals(h.fingerprint())) {
                 results.drop(resultSetId);
-                throw new DbmcpException(ErrorCode.RESULT_EXPIRED, "接続先の設定が変わったので、結果 " + resultSetId + " を捨てました");
+                throw new DbmcpException(ErrorCode.RESULT_EXPIRED, "The connection's settings have changed, so result " + resultSetId + " was discarded");
             }
             Map<String, Object> m = results.page(h, offset, e.config().limits());
             record.put("rows", ((List<?>) m.get("rows")).size());
@@ -206,12 +206,12 @@ public final class Service implements AutoCloseable {
         });
     }
 
-    // ---- 実行 ----
+    // ---- Running ----
 
     private Map<String, Object> run(Caller caller, Entry e, String sql, List<Object> parameters, Integer maxRowCount, Map<String, Object> record) throws DbmcpException {
         Limits limits = e.config().limits();
         int pageRows = maxRowCount == null ? limits.maxRows() : maxRowCount;
-        if (pageRows < 1 || pageRows > Limits.MAX_ROWS) throw new DbmcpException(ErrorCode.INVALID_ARGUMENT, "maxRowCount は 1 から " + Limits.MAX_ROWS + " までです");
+        if (pageRows < 1 || pageRows > Limits.MAX_ROWS) throw new DbmcpException(ErrorCode.INVALID_ARGUMENT, "maxRowCount must be from 1 to " + Limits.MAX_ROWS);
         Runs.Run run = runs.start(e.name(), sql, caller.cancellation());
         record.put("queryId", run.id);
         try {
@@ -240,7 +240,7 @@ public final class Service implements AutoCloseable {
         }
     }
 
-    /** 見つけた表の名前を引用符で囲む。AIの入力をそのままSQLに混ぜない。 */
+    /** Quotes the name of the table that was found. Never puts the AI's input into the SQL as it is. */
     private static String qualified(Map<String, Object> found, boolean databaseGiven) throws DbmcpException {
         String quote = (String) found.get("identifierQuote");
         String database = (String) found.get("databaseName"), schema = (String) found.get("schemaName");
@@ -257,12 +257,12 @@ public final class Service implements AutoCloseable {
             return quote + name.replace(close, close + close) + close;
         }
         if (name.matches("[A-Za-z_][A-Za-z0-9_]*")) return name;
-        throw new DbmcpException(ErrorCode.INVALID_ARGUMENT, "この接続先では、名前を引用符で囲めないため、この表をプレビューできません: " + name);
+        throw new DbmcpException(ErrorCode.INVALID_ARGUMENT, "This table cannot be previewed, because names cannot be quoted on this connection: " + name);
     }
 
-    // ---- 整形 ----
+    // ---- Formatting ----
 
-    /** 表の情報が長すぎるときは、並びの後ろを落とす。 */
+    /** If the table information is too long, drops the end of its lists. */
     private static void fit(Map<String, Object> m, int maxChars, int offset) {
         for (String key : List.of("objects", "schemas", "columns", "routines", "referencedBy", "foreignKeys", "indexes")) {
             int size = Frames.JSON.writeValueAsString(m).length();
@@ -272,16 +272,16 @@ public final class Service implements AutoCloseable {
             while (keep > 1 && extra > 0) extra -= Frames.JSON.writeValueAsString(list.get(--keep)).length() + 1;
             m.put(key, new ArrayList<>(list.subList(0, keep)));
             if (key.equals("objects")) m.put("nextOffset", offset + keep);
-            else m.put("omitted", key + " は長いので、" + list.size() + "件のうち" + keep + "件だけを返しました。search_database_objects で名前を絞ってください");
+            else m.put("omitted", key + " was too long, so only " + keep + " of " + list.size() + " are included. Narrow it down by name with search_database_objects");
         }
     }
 
-    /** AIに返すエラーの文。 */
+    /** The error text to return to the AI. */
     public static String describe(DbmcpException x) {
         StringBuilder b = new StringBuilder(x.code.name()).append(": ").append(x.getMessage());
-        if (x.sqlState != null) b.append("（SQLSTATE ").append(x.sqlState).append("）");
-        // コマンドを案内する文は「: 」で終わる。打つコマンドがなければ、伝えるだけにする。
-        if (x.code.guidance.endsWith(": ") && x.command == null) b.append("\nこのことを利用者に伝えてください。");
+        if (x.sqlState != null) b.append(" (SQLSTATE ").append(x.sqlState).append(")");
+        // Guidance that names a command ends with ": ". If there is no command to type, only say to tell the user.
+        if (x.code.guidance.endsWith(": ") && x.command == null) b.append("\nTell the user about this.");
         else b.append('\n').append(x.code.guidance);
         if (x.command != null) b.append(x.command);
         return b.toString();

@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Claude Codeの会話と、「このセッション中は許可」。メモリだけに持つ。 */
+/** The conversations in Claude Code and "Allow for this session". Kept only in memory. */
 public final class Sessions {
     static final Duration PERMIT = Duration.ofHours(8);
     private static final Duration NOTICE = Duration.ofMinutes(5);
@@ -22,20 +22,20 @@ public final class Sessions {
 
     public Sessions(Clock clock) { this.clock = clock; }
 
-    /** フックから、これから来る呼び出しと、その会話の番号を知らされた。 */
+    /** A hook reported a coming call and the ID of its conversation. */
     public synchronized void calling(String session, String toolUseId) {
         Instant old = clock.instant().minus(NOTICE);
         calls.values().removeIf(n -> n.at.isBefore(old));
         calls.put(toolUseId, new Notice(session, clock.instant()));
     }
 
-    /** 会話が終わった。その会話の許可をすべて捨てる。 */
+    /** The conversation ended. Discards everything that was allowed in it. */
     public synchronized void ended(String session) {
         calls.values().removeIf(n -> n.session.equals(session));
         permits.keySet().removeIf(p -> p.session.equals(session));
     }
 
-    /** 呼び出しの番号から会話の番号を引く。フックの知らせがなければ null。1回だけ使える。 */
+    /** Finds the ID of the conversation from the ID of the call. Null if no hook reported it. Works only once. */
     public synchronized String sessionOf(String toolUseId) {
         Notice n = toolUseId == null ? null : calls.remove(toolUseId);
         return n == null || n.at.isBefore(clock.instant().minus(NOTICE)) ? null : n.session;

@@ -17,15 +17,15 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** ~/.db-mcp に置くプログラム（app/db-mcp.jar）と、それを起動する bin/db-mcp。 */
+/** The program in ~/.db-mcp (app/db-mcp.jar), and bin/db-mcp, which starts it. */
 final class Program {
-    /** アプリに登録する名前。 */
+    /** The name to register with the apps. */
     static final String NAME = "db-mcp";
     static final boolean WINDOWS = java.io.File.separatorChar == '\\';
     static final List<String> JAVA_OPTIONS = List.of("-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xmx512m", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.awt.headless=true");
 
     private final Home home;
-    /** 今動いているjar。jarから動いていなければ null。 */
+    /** The jar that is running now. Null if the program was not started from a jar. */
     private final Path running;
 
     Program(Home home, Path running) {
@@ -39,7 +39,7 @@ final class Program {
 
     boolean installed() { return Files.isRegularFile(jar()) && Files.isRegularFile(script()); }
 
-    /** 今動いているものを、置くか置き換える必要があるか。 */
+    /** Whether the running program still has to be installed or has to replace the installed one. */
     boolean needsCopy() throws IOException { return running != null && !(Files.isRegularFile(jar()) && Files.isSameFile(jar(), running)); }
 
     void copy() throws IOException {
@@ -49,7 +49,7 @@ final class Program {
             SecureFiles.restrict(temp, false);
             Files.move(temp, jar(), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
-            throw new Stop("プログラムを置き換えられません。DB MCP を使っているアプリを閉じてから、もう一度実行してください: " + e.getMessage());
+            throw new Stop("The program could not be replaced. Close the apps that use DB MCP and run the command again: " + e.getMessage());
         } finally {
             Files.deleteIfExists(temp);
         }
@@ -60,7 +60,7 @@ final class Program {
 
     private static String java() { return Path.of(System.getProperty("java.home"), "bin", WINDOWS ? "java.exe" : "java").toString(); }
 
-    /** 入れたときのJavaがなくなっていたら、PATHのJavaを使う。 */
+    /** If the Java from the time of installation is gone, uses the Java in PATH. */
     private static String unixScript(String java) {
         return """
             #!/bin/sh
@@ -72,13 +72,13 @@ final class Program {
     }
 
     private static String windowsScript(String java) {
-        // 端末の文字コードに合わせて出力させるため、stdout.encoding は serve のときだけ登録側で指定する。
+        // So that the output matches the terminal's encoding, stdout.encoding is set only for serve, in the registration.
         String options = String.join(" ", JAVA_OPTIONS.stream().filter(o -> !o.startsWith("-Dstd")).toList());
         return "@echo off\r\nset \"DB_MCP_JAVA=" + java + "\"\r\nif not exist \"%DB_MCP_JAVA%\" set \"DB_MCP_JAVA=java\"\r\n"
                 + "\"%DB_MCP_JAVA%\" " + options + " -jar \"%~dp0..\\app\\db-mcp.jar\" %*\r\n";
     }
 
-    /** アプリが起動するコマンド。Windowsでは .cmd を直接起動できないので、Javaを直接呼ぶ。 */
+    /** The command that the app starts. An app on Windows cannot start a .cmd directly, so this calls Java itself. */
     List<String> serveCommand() {
         if (!WINDOWS) return List.of(script().toString(), "serve");
         List<String> c = new ArrayList<>(List.of(java()));
@@ -87,7 +87,7 @@ final class Program {
         return c;
     }
 
-    /** アプリの設定に書く、起動のしかた。 */
+    /** How to start the server, as written in the app's settings. */
     ObjectNode entry() {
         List<String> command = serveCommand();
         ObjectNode n = JsonMapper.shared().createObjectNode().put("command", command.getFirst());
@@ -96,7 +96,7 @@ final class Program {
         return n;
     }
 
-    /** アプリの設定の mcpServers に、このプログラムが登録されているか。 */
+    /** Whether this program is registered in mcpServers in the app's settings. */
     Registration registration(JsonNode settings) {
         JsonNode n = settings.path("mcpServers").path(NAME);
         if (n.isMissingNode()) return Registration.MISSING;

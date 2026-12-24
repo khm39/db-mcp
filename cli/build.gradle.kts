@@ -14,7 +14,7 @@ dependencies {
     runtimeOnly(libs.slf4j.nop)
 }
 
-// ドライバ用プロセスのjarを、そのまま中に入れる
+// Include the jar of the driver process as it is
 tasks.processResources {
     from(configurations.workerJarFile)
 }
@@ -30,7 +30,7 @@ val applicationJar = JarsProperty("db-mcp.test.jar", files(tasks.shadowJar))
 
 testing {
     suites {
-        // できあがったjarを、利用者と同じように端末とMCPのクライアントから動かす試験。Dockerが要る
+        // Tests that run the finished jar from a terminal and an MCP client, as users do. They need Docker
         register<JvmTestSuite>("e2eTest") {
             dependencies {
                 implementation(project())
@@ -46,7 +46,7 @@ testing {
                     shouldRunAfter(tasks.test)
                     useJUnitPlatform { excludeTags("claude") }
                     jvmArgumentProviders.add(applicationJar)
-                    // 試験はそれぞれ自分のホームとDBを持つので、同時に流せる
+                    // Each test has its own home and database, so they can run at the same time
                     systemProperty("junit.jupiter.execution.parallel.enabled", true)
                     systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
                     systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "concurrent")
@@ -67,7 +67,7 @@ tasks.test {
 
 tasks.register<Test>("networkTest") {
     group = LifecycleBasePlugin.VERIFICATION_GROUP
-    description = "Maven Centralにつなぐ試験。Catalog.java の版を上げたときに流す"
+    description = "Tests that connect to Maven Central. Run after raising a version in Catalog.java"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("network") }
@@ -76,14 +76,14 @@ tasks.register<Test>("networkTest") {
 
 tasks.register<Test>("claudeE2e") {
     group = LifecycleBasePlugin.VERIFICATION_GROUP
-    description = "本物のClaude Codeとの通しの試験。リリースの前に流す。claude、tmux、Docker が要る"
+    description = "End-to-end tests with the real Claude Code. Run before a release. Needs claude, tmux and Docker"
     val e2eTest = sourceSets.named("e2eTest").get()
     testClassesDirs = e2eTest.output.classesDirs
     classpath = e2eTest.runtimeClasspath
     useJUnitPlatform { includeTags("claude") }
     jvmArgumentProviders.add(applicationJar)
     systemProperty("junit.jupiter.execution.timeout.default", "3 m")
-    // 確認フォームが実際にどう見えるかを、流した人に見せる
+    // Show how the confirmation form really looks to whoever runs this
     testLogging.showStandardStreams = true
     outputs.upToDateWhen { false }
 }

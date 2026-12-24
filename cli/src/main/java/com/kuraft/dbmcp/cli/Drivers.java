@@ -26,8 +26,8 @@ import org.eclipse.aether.artifact.Artifact;
 
 /** db-mcp driver … */
 final class Drivers {
-    private static final String NAME_RULE = "使えるのは英数字と - と _ です";
-    private static final String CLASS_NAME = "[\\w$]+(\\.[\\w$]+)*", CLASS_RULE = "クラス名の形が違います";
+    private static final String NAME_RULE = "Use only letters, digits, - and _";
+    private static final String CLASS_NAME = "[\\w$]+(\\.[\\w$]+)*", CLASS_RULE = "This is not a valid class name";
 
     private final ConfigStore store;
     private final Home home;
@@ -40,23 +40,23 @@ final class Drivers {
     }
 
     static void list(ConfigStore store, Consumer<String> out) {
-        out.accept("登録済み:");
+        out.accept("Registered:");
         var installed = store.drivers();
-        installed.values().forEach(d -> out.accept("  " + d.name() + "  " + d.source() + "  " + verified(d.verifiedBy()) + (d.installed(store.home()) ? "" : "  jarがありません")));
-        if (installed.isEmpty()) out.accept("  なし");
-        out.accept("ダウンロードできる名前:");
-        for (Catalog c : Catalog.ALL) out.accept("  " + c.name() + "  " + c.label() + " " + c.version() + "  ライセンス: " + c.license());
+        installed.values().forEach(d -> out.accept("  " + d.name() + "  " + d.source() + "  " + verified(d.verifiedBy()) + (d.installed(store.home()) ? "" : "  The jar is missing")));
+        if (installed.isEmpty()) out.accept("  None");
+        out.accept("Names you can download:");
+        for (Catalog c : Catalog.ALL) out.accept("  " + c.name() + "  " + c.label() + " " + c.version() + "  License: " + c.license());
     }
 
-    /** name は一覧の名前か、group:artifact:version。driverClass が null なら、jarから探す。 */
+    /** name is a name in the list, or group:artifact:version. If driverClass is null, looks for it in the jar. */
     void install(String name, String driverClass) throws IOException {
         Catalog known = Catalog.byName(name);
         String[] at = known != null ? new String[] {known.group(), known.artifact(), known.version()} : name.split(":");
         if (at.length != 3 || Stream.of(at).anyMatch(x -> !x.matches("[A-Za-z0-9_.-]+")))
-            throw new Stop("名前が違います: " + name + "\n使える名前: " + String.join("、", Catalog.ALL.stream().map(Catalog::name).toList())
-                    + "\nほかの製品や版は org.postgresql:postgresql:42.7.15 の形で指定するか、手元のjarを db-mcp driver add <jar> で登録してください");
+            throw new Stop("Unknown name: " + name + "\nAvailable names: " + String.join(", ", Catalog.ALL.stream().map(Catalog::name).toList())
+                    + "\nFor another product or version, use the form org.postgresql:postgresql:42.7.15, or register a jar you already have with db-mcp driver add <jar>");
         Catalog c = Catalog.byArtifact(at[0], at[1]);
-        if (c != null && driverClass != null) throw new Stop("--class は、driver list にない製品だけに使えます");
+        if (c != null && driverClass != null) throw new Stop("--class is only for products that driver list does not show");
         if (driverClass != null) checkClass(driverClass);
         String driverName = c != null ? c.name() : at[1].replaceAll("[^A-Za-z0-9_-]", "-");
         boolean pinned = c != null && c.version().equals(at[2]);
@@ -64,30 +64,30 @@ final class Drivers {
         removeOldDownloads();
         Path cache = Files.createTempDirectory(home.state(), "download");
         try (MavenDownload maven = new MavenDownload(repository, cache)) {
-            t.print("入手元を調べています…");
+            t.print("Looking up the source…");
             MavenDownload.Found found = maven.find(at[0], at[1], at[2]);
             t.print("");
-            t.print("入手元: " + repository);
+            t.print("Source: " + repository);
             for (int i = 0; i < found.artifacts().size(); i++) {
                 Artifact a = found.artifacts().get(i);
                 long size = maven.size(a);
-                t.print((i == 0 ? "本体: " : "一緒に要るjar: ") + a.getGroupId() + ":" + a.getArtifactId() + ":" + a.getVersion()
-                        + "（" + (size < 0 ? "大きさ不明" : String.format("%.1f MB", size / 1048576.0)) + "）");
+                t.print((i == 0 ? "Driver: " : "Also needed: ") + a.getGroupId() + ":" + a.getArtifactId() + ":" + a.getVersion()
+                        + " (" + (size < 0 ? "unknown size" : String.format("%.1f MB", size / 1048576.0)) + ")");
             }
-            t.print("ライセンス: " + (c != null ? c.license() + "  " + c.licenseUrl()
-                    : found.license() == null ? "記載なし。配布元で確かめてください" : found.license() + "  " + (found.licenseUrl() == null ? "" : found.licenseUrl())));
-            t.print("版の確認: " + (pinned ? "中身がDB MCPに組み込んだSHA-256と同じかを確かめます" : "未確認の版です。壊れていないことは確かめますが、本物かどうかまでは確かめられません"));
+            t.print("License: " + (c != null ? c.license() + "  " + c.licenseUrl()
+                    : found.license() == null ? "not stated. Check with the distributor" : found.license() + "  " + (found.licenseUrl() == null ? "" : found.licenseUrl())));
+            t.print("Version check: " + (pinned ? "DB MCP checks that the content matches its built-in SHA-256" : "this version has not been verified. DB MCP checks that the download is not damaged, but cannot tell whether it is genuine"));
             noticeReplacing(driverName);
-            if (!t.confirm("ライセンスを確かめました。ダウンロードして登録しますか", false)) throw new Stop("やめました。何も登録していません");
+            if (!t.confirm("Have you checked the license, and do you want to download and register it?", false)) throw new Stop("Stopped. Nothing was registered");
 
             List<Path> files = new ArrayList<>();
             for (Artifact a : found.artifacts()) {
                 Path f = maven.download(a);
                 String wanted = files.isEmpty() ? c == null ? null : c.sha256() : Catalog.COMPANIONS.get(a.getGroupId() + ":" + a.getArtifactId() + ":" + a.getVersion());
                 if (pinned && wanted == null)
-                    throw new Stop(a.getArtifactId() + " は、DB MCPの一覧にないjarです。登録していません。DB MCPの不具合なので、知らせてください");
+                    throw new Stop(a.getArtifactId() + " is a jar that is not in DB MCP's list. Nothing was registered. This is a bug in DB MCP, so please report it");
                 if (pinned && !sha256(f).equals(wanted))
-                    throw new Stop(a.getArtifactId() + " のjarが、DB MCPに組み込んだSHA-256と違います。登録していません。入手元を確かめてください");
+                    throw new Stop("The jar of " + a.getArtifactId() + " does not match the SHA-256 built into DB MCP. Nothing was registered. Check the source");
                 files.add(f);
             }
             register(driverName, files, c != null ? c.driverClass() : driverClass(files, driverClass), String.join(":", at), pinned ? "builtin" : "repository");
@@ -96,33 +96,33 @@ final class Drivers {
         }
     }
 
-    /** given と driverClass が null なら尋ねる。 */
+    /** Asks for given and driverClass if they are null. */
     void add(List<Path> jars, String given, String driverClass) throws IOException {
         List<Path> files = new ArrayList<>();
         for (Path j : jars) {
             Path p = j.toAbsolutePath().normalize();
-            if (!Files.isRegularFile(p) || !p.toString().endsWith(".jar")) throw new Stop("jarがありません: " + j);
+            if (!Files.isRegularFile(p) || !p.toString().endsWith(".jar")) throw new Stop("There is no such jar: " + j);
             files.add(p);
         }
         if (given != null && !ConnectionConfig.NAME.matcher(given).matches()) throw new Stop("--name: " + NAME_RULE);
         String stem = files.getFirst().getFileName().toString().replaceFirst("(-\\d.*)?\\.jar$", "").replaceAll("[^A-Za-z0-9_-]", "-");
-        String name = given != null ? given : t.ask("ドライバの名前", stem, x -> ConnectionConfig.NAME.matcher(x).matches() ? null : NAME_RULE);
+        String name = given != null ? given : t.ask("Name for the driver", stem, x -> ConnectionConfig.NAME.matcher(x).matches() ? null : NAME_RULE);
         String found = driverClass(files, driverClass);
         t.print("");
-        t.print("登録する内容:");
-        t.print("  名前: " + name);
+        t.print("To be registered:");
+        t.print("  Name: " + name);
         files.forEach(f -> t.print("  jar: " + f));
-        t.print("  ドライバのクラス: " + found);
+        t.print("  Driver class: " + found);
         noticeReplacing(name);
-        t.print("jarは、あなたの権限で動くプログラムです。入手元の分かるものだけを登録してください。");
-        if (!t.confirm("このjarを登録しますか", false)) throw new Stop("やめました。何も登録していません");
+        t.print("A jar is a program that runs with your permissions. Register only jars whose source you know.");
+        if (!t.confirm("Register this jar?", false)) throw new Stop("Stopped. Nothing was registered");
         register(name, files, found, files.getFirst().toString(), "none");
     }
 
     private void noticeReplacing(String name) {
         if (!Files.exists(home.driverConfig(name))) return;
         DriverConfig old = store.drivers().get(name);
-        t.print("登録済みのドライバ " + name + (old == null ? "" : "（" + old.source() + "）") + " を置き換えます。使っている接続先は、db-mcp connection review での承認し直しが要ります。");
+        t.print("This replaces the registered driver " + name + (old == null ? "" : " (" + old.source() + ")") + ". Connections that use it must be approved again with db-mcp connection review.");
     }
 
     private void register(String name, List<Path> files, String driverClass, String source, String verifiedBy) throws IOException {
@@ -132,20 +132,20 @@ final class Drivers {
             Path to = home.drivers().resolve(sha).resolve(f.getFileName().toString());
             SecureFiles.createDirectory(to.getParent());
             SecureFiles.write(to, Files.readAllBytes(f));
-            if (!sha256(to).equals(sha)) throw new Stop("写している間にjarが変わりました。やり直してください");
+            if (!sha256(to).equals(sha)) throw new Stop("The jar changed while it was being copied. Try again");
             jars.add(new Jar(to.getFileName().toString(), sha));
         }
         DriverConfig d = new DriverConfig(name, driverClass, Catalog.profileOf(driverClass), source, verifiedBy, jars);
         SecureFiles.write(home.driverConfig(name), d.toToml());
-        t.print("登録しました: " + name + "（" + verified(verifiedBy) + "）");
+        t.print("Registered: " + name + " (" + verified(verifiedBy) + ")");
         for (Jar j : jars) t.print("  " + j.file() + "  SHA-256 " + j.sha256());
         if (Catalog.ALL.stream().noneMatch(c -> c.driverClass().equals(d.driverClass())))
-            t.print("  PostgreSQL、SQLite、H2のほかは、動くことを保証していません。");
-        if (d.profile().equals("generic")) t.print("  この製品には専用の対応がないので、共通の方法で読みます。");
+            t.print("  Databases other than PostgreSQL, SQLite and H2 are not guaranteed to work.");
+        if (d.profile().equals("generic")) t.print("  DB MCP has no special support for this product, so it uses the methods common to all databases.");
     }
 
     private static void checkClass(String given) {
-        if (!given.matches(CLASS_NAME)) throw new Stop("--class: " + CLASS_RULE + ": " + given + "（例: com.example.Driver）");
+        if (!given.matches(CLASS_NAME)) throw new Stop("--class: " + CLASS_RULE + ": " + given + " (for example com.example.Driver)");
     }
 
     private String driverClass(List<Path> files, String given) throws IOException {
@@ -155,15 +155,15 @@ final class Drivers {
                 try (JarFile jar = new JarFile(f.toFile())) {
                     if (jar.getEntry(given.replace('.', '/') + ".class") != null) return given;
                 }
-            throw new Stop("--class: " + given + " は、jarの中にありません");
+            throw new Stop("--class: " + given + " is not in the jar");
         }
         Set<String> found = new LinkedHashSet<>();
         for (Path f : files) found.addAll(driverClasses(f));
         if (found.size() == 1) return found.iterator().next();
         if (found.isEmpty())
-            return t.ask("jarの中に登録情報がありません。ドライバのクラス名", null, x -> x.matches(CLASS_NAME) ? null : CLASS_RULE);
+            return t.ask("The jar does not name its driver. Class name of the driver", null, x -> x.matches(CLASS_NAME) ? null : CLASS_RULE);
         List<String> list = List.copyOf(found);
-        return list.get(t.choose("ドライバのクラスが複数あります", list, -1));
+        return list.get(t.choose("There are several driver classes", list, -1));
     }
 
     static List<String> driverClasses(Path jar) throws IOException {
@@ -177,9 +177,9 @@ final class Drivers {
 
     private static String verified(String by) {
         return switch (by) {
-            case "builtin" -> "組み込みのSHA-256と一致";
-            case "repository" -> "未確認の版";
-            default -> "手元のjar";
+            case "builtin" -> "matches the built-in SHA-256";
+            case "repository" -> "unverified version";
+            default -> "local jar";
         };
     }
 
@@ -193,7 +193,7 @@ final class Drivers {
         }
     }
 
-    /** 途中で止められたダウンロードの残り。ほかの端末で進行中のものを消さないよう、1日たったものだけ。 */
+    /** What remains of interrupted downloads. Only after a day, so as not to delete one in progress in another terminal. */
     private void removeOldDownloads() throws IOException {
         java.time.Instant limit = java.time.Instant.now().minus(java.time.Duration.ofDays(1));
         try (Stream<Path> s = Files.list(home.state())) {
@@ -202,7 +202,7 @@ final class Drivers {
         }
     }
 
-    /** 自分で作った作業用のフォルダだけに使う。 */
+    /** Only for working folders that DB MCP created itself. */
     static void deleteTree(Path dir) throws IOException {
         try (Stream<Path> s = Files.walk(dir)) {
             for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);

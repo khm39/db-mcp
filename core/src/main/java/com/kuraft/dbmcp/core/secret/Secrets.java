@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
-/** 接続先の設定に合わせて、パスワードを取り出す。 */
+/** Gets the password in the way that the connection's settings say. */
 public final class Secrets {
     private static final int COMMAND_SECONDS = 60;
 
@@ -32,7 +32,7 @@ public final class Secrets {
         };
     }
 
-    /** シェルを通さずに実行し、標準出力の1行目を使う。中身はエラーにも残さない。 */
+    /** Runs the command without a shell and uses the first line of its standard output. The content is never included in errors. */
     private static String run(Account a) throws DbmcpException {
         Process p = null;
         try {
@@ -46,24 +46,24 @@ public final class Secrets {
                     return new byte[0];
                 }
             });
-            if (!p.waitFor(COMMAND_SECONDS, TimeUnit.SECONDS)) throw failed("時間がかかりすぎました");
-            if (p.exitValue() != 0) throw failed("終了コードは " + p.exitValue() + " でした");
+            if (!p.waitFor(COMMAND_SECONDS, TimeUnit.SECONDS)) throw failed("It took too long");
+            if (p.exitValue() != 0) throw failed("The exit code was " + p.exitValue());
             String line = new String(output.get(5, TimeUnit.SECONDS), StandardCharsets.UTF_8).lines().findFirst().orElse("");
-            if (line.isEmpty()) throw failed("何も出力しませんでした");
+            if (line.isEmpty()) throw failed("It printed nothing");
             return line;
         } catch (IOException e) {
-            throw failed("コマンドを起動できません: " + a.command().getFirst());
+            throw failed("The command cannot be started: " + a.command().getFirst());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw failed("止められました");
+            throw failed("It was stopped");
         } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
-            throw failed("出力を読めません");
+            throw failed("Its output cannot be read");
         } finally {
             if (p != null) p.destroyForcibly();
         }
     }
 
     private static DbmcpException failed(String why) {
-        return new DbmcpException(ErrorCode.SECRET_UNAVAILABLE, "secret_command でパスワードを取り出せません。" + why);
+        return new DbmcpException(ErrorCode.SECRET_UNAVAILABLE, "secret_command did not provide the password. " + why);
     }
 }

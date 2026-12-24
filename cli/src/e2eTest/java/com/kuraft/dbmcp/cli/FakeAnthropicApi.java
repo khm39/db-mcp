@@ -19,18 +19,18 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import tools.jackson.databind.JsonNode;
 
-/** 偽のAnthropic API。利用者が決まった言葉を打つとツールを呼び、結果が返るとそのまま復唱する。 */
+/** A fake Anthropic API. Calls a tool when the user types a certain word, and repeats the result when it comes back. */
 final class FakeAnthropicApi implements AutoCloseable {
-    /** AIに呼ばせるツール。 */
+    /** A tool that the AI is made to call. */
     record Call(String tool, Map<String, Object> arguments) {}
 
-    /** 復唱したツールの結果の数。 */
+    /** The number of tool results repeated so far. */
     final AtomicInteger results = new AtomicInteger();
     private final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
     private final Map<String, Call> calls;
     private final Path log;
 
-    /** calls は、利用者の言葉と、それで呼ぶツール。受け取った依頼は log に残す。 */
+    /** calls maps the user's words to the tools to call. The requests received are kept in log. */
     FakeAnthropicApi(Map<String, Call> calls, Path log) throws IOException {
         this.calls = calls;
         this.log = log;
@@ -72,9 +72,9 @@ final class FakeAnthropicApi implements AutoCloseable {
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     }
 
-    /** 返す中身。1つだけ。 */
+    /** The content to return. Always a single block. */
     private Map<String, Object> answer(JsonNode request) {
-        // Claude Codeは利用者の文の後ろに別の文を足すことがあるので、最後の言葉がツールの結果より後かどうかで決める
+        // Claude Code sometimes adds other text after what the user typed, so what counts is whether the last word comes after the tool result
         Call asked = null;
         JsonNode result = null;
         for (JsonNode block : blocks(request)) {
@@ -96,7 +96,7 @@ final class FakeAnthropicApi implements AutoCloseable {
         return Map.of("type", "text", "text", "RESULT: " + text.substring(0, Math.min(text.length(), 300)));
     }
 
-    /** 会話の中身を、古い順に1列に並べる。 */
+    /** Puts the content of the conversation in one list, oldest first. */
     private static List<JsonNode> blocks(JsonNode request) {
         List<JsonNode> all = new ArrayList<>();
         for (JsonNode m : request.path("messages")) {
@@ -107,7 +107,7 @@ final class FakeAnthropicApi implements AutoCloseable {
         return all;
     }
 
-    /** 同じ番号を返すと、Claude Codeが前の答えと同じものとして扱うので、毎回変える。 */
+    /** Changes every time, because Claude Code treats a reply with the same ID as the previous one. */
     private static String id(String prefix) { return prefix + UUID.randomUUID().toString().replace("-", ""); }
 
     private static String message(JsonNode request, List<?> content, String stop) {
@@ -116,7 +116,7 @@ final class FakeAnthropicApi implements AutoCloseable {
             "usage": {"input_tokens": 1, "output_tokens": 1}}""".formatted(id("msg_"), json(request.path("model")), json(content), json(stop));
     }
 
-    /** 中身を、少しずつ送る形に直す。 */
+    /** Turns the content into the form that is sent bit by bit. */
     private static String stream(JsonNode request, Map<String, Object> block, String stop) {
         Map<String, Object> empty = new LinkedHashMap<>(block), delta;
         if (stop.equals("tool_use")) {

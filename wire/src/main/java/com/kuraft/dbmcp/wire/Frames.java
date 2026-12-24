@@ -13,7 +13,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 本体とドライバ用プロセスの通信。先頭4バイトが長さ、続きがUTF-8のJSON。 */
+/** The messages between DB MCP and a driver process. The first 4 bytes are the length, followed by JSON in UTF-8. */
 public final class Frames {
     public static final int PROTOCOL = 1;
     public static final int MAX_BYTES = 4 * 1024 * 1024;
@@ -25,14 +25,14 @@ public final class Frames {
 
     private Frames() {}
 
-    /** 形が崩れたとき。相手のプロセスは信用できないので止める。 */
+    /** The message is malformed. The other process can no longer be trusted, so it is stopped. */
     public static final class BrokenFrameException extends IOException {
         public BrokenFrameException(String message) { super(message); }
     }
 
     public static void write(OutputStream out, Map<String, ?> message) throws IOException {
         byte[] body = JSON.writeValueAsBytes(message);
-        if (body.length > MAX_BYTES) throw new BrokenFrameException("1件が大きすぎます: " + body.length + "バイト");
+        if (body.length > MAX_BYTES) throw new BrokenFrameException("The message is too large: " + body.length + " bytes");
         byte[] frame = ByteBuffer.allocate(4 + body.length).putInt(body.length).put(body).array();
         synchronized (out) {
             out.write(frame);
@@ -40,7 +40,7 @@ public final class Frames {
         }
     }
 
-    /** 次の1件を読む。相手が閉じていれば null。 */
+    /** Reads the next message. Null if the other side has closed the stream. */
     public static Map<String, Object> read(InputStream in) throws IOException {
         DataInputStream data = new DataInputStream(in);
         int first = data.read();
@@ -48,16 +48,16 @@ public final class Frames {
         int length;
         try {
             length = (first << 24) | (data.readUnsignedByte() << 16) | (data.readUnsignedByte() << 8) | data.readUnsignedByte();
-            if (length <= 0 || length > MAX_BYTES) throw new BrokenFrameException("長さが正しくありません: " + length);
+            if (length <= 0 || length > MAX_BYTES) throw new BrokenFrameException("Invalid length: " + length);
             byte[] body = new byte[length];
             data.readFully(body);
             Map<String, Object> message = JSON.readValue(body, MAP);
-            if (message == null) throw new BrokenFrameException("中身がありません");
+            if (message == null) throw new BrokenFrameException("The message is empty");
             return message;
         } catch (EOFException e) {
-            throw new BrokenFrameException("途中で切れました");
+            throw new BrokenFrameException("The message was cut off");
         } catch (JacksonException e) {
-            throw new BrokenFrameException("JSONとして読めません");
+            throw new BrokenFrameException("The message is not valid JSON");
         }
     }
 }

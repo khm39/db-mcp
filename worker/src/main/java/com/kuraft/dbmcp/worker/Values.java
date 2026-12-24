@@ -21,13 +21,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** DBの値とJSONの値の変換。 */
+/** Converts between database values and JSON values. */
 final class Values {
     private static final BigDecimal SAFE_INTEGER = BigDecimal.valueOf(9_007_199_254_740_991L);
 
     private Values() {}
 
-    /** バイナリは、大きさだけを返す。 */
+    /** For binary data, returns only the size. */
     static Map<String, Object> read(ResultSet rs, int maxRows, int maxBytes, int maxValueChars, boolean typedByValue) throws SQLException {
         return read(rs, maxRows, maxBytes, new Reader(maxValueChars, false), typedByValue);
     }
@@ -73,7 +73,7 @@ final class Values {
         return r;
     }
 
-    /** 続きの行を足す。all がなければ part をそのまま返す。 */
+    /** Appends the rows that follow. If all is null, returns part as it is. */
     @SuppressWarnings("unchecked")
     static Map<String, Object> merge(Map<String, Object> all, Map<String, Object> part) {
         if (all == null) return part;
@@ -82,9 +82,9 @@ final class Values {
         return all;
     }
 
-    /** 1つの値の読み方。binaries なら、バイナリの中身も、パラメータと同じ形（Base64）で読む。 */
+    /** How to read a value. With binaries, the content of binary data is also read, in the same form as a parameter (Base64). */
     record Reader(int maxChars, boolean binaries) {
-        /** 値そのものの型で決める。列の型は当てにならない製品で使う。 */
+        /** Decides by the type of the value itself. For products where the column's type is unreliable. */
         Object value(Object o) {
             return switch (o) {
                 case null -> null;
@@ -147,7 +147,7 @@ final class Values {
         }
     }
 
-    /** 丸めずに書ける数だけをJSONの数にし、ほかは文字列のまま返す。 */
+    /** Makes a JSON number only if it can be written without rounding. Otherwise returns the string as it is. */
     static Object number(String text) {
         if (text == null) return null;
         try {
@@ -160,14 +160,14 @@ final class Values {
                     : n.precision() <= 15 && exponent > -15;
             return exact ? n : text;
         } catch (NumberFormatException e) {
-            return text; // NaN、Infinity、通貨など
+            return text; // NaN, Infinity, currency and so on
         }
     }
 
-    /** 長すぎて、全体を読まなかった値か。 */
+    /** Whether the value was too long to be read in full. */
     static boolean isPartial(Object value) { return value instanceof Map<?, ?> m && !m.containsKey("value"); }
 
-    /** 途中までの文字列。全体の長さも添える。 */
+    /** The beginning of a string, together with the full length. */
     private static Map<String, Object> cutNote(String s, int max, long full) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("type", "cut");
@@ -176,14 +176,14 @@ final class Values {
         return m;
     }
 
-    /** 絵文字などの途中で切らない。 */
+    /** Does not cut in the middle of an emoji or similar character. */
     static String cut(String s, int max) {
         if (s.length() <= max) return s;
         return s.substring(0, Character.isHighSurrogate(s.charAt(max - 1)) ? max - 1 : max);
     }
 
     private static long size(Object value) {
-        // JSONでのバイト数の上限の見積もり。制御文字は \\u0000 の形で6バイトになる。
+        // An upper estimate of the size in bytes as JSON. A control character takes 6 bytes, as in \\u0000.
         if (value instanceof Map<?, ?> m && (m.containsKey("text") ? m.get("text") : m.get("value")) instanceof String text) return 48 + size(text);
         if (value instanceof String s) {
             long n = 3;
@@ -201,12 +201,12 @@ final class Values {
             try {
                 bind(s, i + 1, typedByValue ? withoutDecimal(parameters.get(i)) : parameters.get(i));
             } catch (DateTimeException | IllegalArgumentException | ArithmeticException e) {
-                throw new Failure("SQL_ERROR", "パラメータの" + (i + 1) + "番目を読めません: " + e.getMessage());
+                throw new Failure("SQL_ERROR", "Parameter " + (i + 1) + " could not be read: " + e.getMessage());
             }
         }
     }
 
-    /** 小数や大きな整数を文字列として渡すドライバがあり、数と比べられなくなる。 */
+    /** Some drivers pass decimals and large integers as strings, which then cannot be compared with numbers. */
     private static Object withoutDecimal(Object p) {
         if (p instanceof BigDecimal || p instanceof BigInteger) return ((Number) p).doubleValue();
         if (p instanceof Map<?, ?> typed && "decimal".equals(typed.get("type")) && typed.get("value") != null)
@@ -225,7 +225,7 @@ final class Values {
             case BigInteger n -> s.setBigDecimal(i, new BigDecimal(n));
             case BigDecimal n -> s.setBigDecimal(i, n);
             case Map<?, ?> typed -> bindTyped(s, i, String.valueOf(typed.get("type")), typed.get("value"));
-            default -> throw new IllegalArgumentException("使えない値です");
+            default -> throw new IllegalArgumentException("This value cannot be used");
         }
     }
 
@@ -240,7 +240,7 @@ final class Values {
             case "integer" -> s.setLong(i, Long.parseLong(v));
             case "decimal" -> s.setBigDecimal(i, new BigDecimal(v));
             case "boolean" -> {
-                if (!v.equals("true") && !v.equals("false")) throw new IllegalArgumentException("boolean は true か false です");
+                if (!v.equals("true") && !v.equals("false")) throw new IllegalArgumentException("A boolean must be true or false");
                 s.setBoolean(i, v.equals("true"));
             }
             case "date" -> s.setObject(i, LocalDate.parse(v));
@@ -249,8 +249,8 @@ final class Values {
             case "timestamptz" -> s.setObject(i, OffsetDateTime.parse(v));
             case "uuid" -> s.setObject(i, UUID.fromString(v));
             case "binary" -> s.setBytes(i, Base64.getDecoder().decode(v));
-            default -> throw new IllegalArgumentException("知らない型です: " + type
-                    + "（使える型は string, integer, decimal, boolean, date, time, timestamp, timestamptz, uuid, binary）");
+            default -> throw new IllegalArgumentException("Unknown type: " + type
+                    + " (available types: string, integer, decimal, boolean, date, time, timestamp, timestamptz, uuid, binary)");
         }
     }
 }
