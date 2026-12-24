@@ -58,8 +58,8 @@ final class Databases implements AutoCloseable {
             return pool.use(e, use, work);
         } catch (DbmcpException x) {
             if (x.command != null) throw x;
-            if (x.code == ErrorCode.CONNECTION_FAILED) throw x.withCommand("dbmcp doctor " + e.name());
-            if (x.code == ErrorCode.DRIVER_NOT_INSTALLED) throw x.withCommand("dbmcp driver install " + e.config().driver());
+            if (x.code == ErrorCode.CONNECTION_FAILED) throw x.withCommand("db-mcp doctor " + e.name());
+            if (x.code == ErrorCode.DRIVER_NOT_INSTALLED) throw x.withCommand("db-mcp driver install " + e.config().driver());
             throw x;
         }
     }

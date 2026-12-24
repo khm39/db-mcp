@@ -134,6 +134,6 @@ public final class Approvals {
     }
 
     private static DbmcpException changed(Entry e, String why) {
-        return new DbmcpException(ErrorCode.CONFIG_CHANGED, why, "dbmcp connection approve " + e.name());
+        return new DbmcpException(ErrorCode.CONFIG_CHANGED, why, "db-mcp connection approve " + e.name());
     }
 }

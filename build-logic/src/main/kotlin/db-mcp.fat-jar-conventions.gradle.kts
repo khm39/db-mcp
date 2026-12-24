@@ -2,12 +2,12 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 
 // 依存する部品も中に入れた、1つのjarを作るモジュールの設定
 plugins {
-    id("dbmcp.java-conventions")
+    id("db-mcp.java-conventions")
     id("com.gradleup.shadow")
 }
 
 tasks.named<ShadowJar>("shadowJar") {
-    archiveBaseName = "dbmcp-${project.name}"
+    archiveBaseName = "db-mcp-${project.name}"
     archiveClassifier = ""
     archiveVersion = ""
     mergeServiceFiles()

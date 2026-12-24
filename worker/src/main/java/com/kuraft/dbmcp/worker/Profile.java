@@ -168,6 +168,6 @@ final class GenericProfile extends Profile {
     @Override boolean verifiesReadOnly() { return false; }
 
     @Override Map<String, Object> checkAccount(Connection c) {
-        return account(null, List.of("この製品では、権限の一覧から確かめる方法がありません。dbmcp doctor <名前> --write-test で確かめてください"));
+        return account(null, List.of("この製品では、権限の一覧から確かめる方法がありません。db-mcp doctor <名前> --write-test で確かめてください"));
     }
 }

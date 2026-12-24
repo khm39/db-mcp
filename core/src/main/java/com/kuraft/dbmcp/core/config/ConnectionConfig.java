@@ -79,7 +79,7 @@ public record ConnectionConfig(String name, Environment environment, String driv
         problems.addAll(urlProblems(url));
         Map<String, String> properties = t.table("properties").strings();
         for (String k : properties.keySet()) {
-            if (SECRET_NAME.matcher(k).find()) problems.add("properties にパスワードらしい項目があります: " + k + "。パスワードは dbmcp connection password で保管してください");
+            if (SECRET_NAME.matcher(k).find()) problems.add("properties にパスワードらしい項目があります: " + k + "。パスワードは db-mcp connection password で保管してください");
             if (k.equalsIgnoreCase("user")) problems.add("ユーザー名は [read] か [write] の user に書いてください");
         }
         Toml p = t.table("permissions");
@@ -96,7 +96,7 @@ public record ConnectionConfig(String name, Environment environment, String driv
 
     public static List<String> urlProblems(String url) {
         if (SECRET_IN_URL.matcher(url).find())
-            return List.of("接続URLにパスワードらしい項目があります。パスワードは dbmcp connection password で保管してください");
+            return List.of("接続URLにパスワードらしい項目があります。パスワードは db-mcp connection password で保管してください");
         if (USER_IN_URL.matcher(url).find()) return List.of("接続URLにユーザー名があります。[read] か [write] の user に書いてください");
         return List.of();
     }

@@ -53,7 +53,7 @@ final class PostgresProfile extends Profile {
 
     @Override Map<String, String> defaults() {
         // 文字列で渡した値の型を、DBに推測させる。
-        return Map.of("stringtype", "unspecified", "ApplicationName", "dbmcp");
+        return Map.of("stringtype", "unspecified", "ApplicationName", "db-mcp");
     }
 
     @Override void beginReadOnly(Connection c) throws SQLException, Failure {

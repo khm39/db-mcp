@@ -21,7 +21,7 @@ import java.util.stream.Stream;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 
-/** dbmcp log … */
+/** db-mcp log … */
 final class LogView {
     private LogView() {}
 

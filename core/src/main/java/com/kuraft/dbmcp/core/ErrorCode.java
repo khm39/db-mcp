@@ -30,7 +30,7 @@ public enum ErrorCode {
     RESULT_EXPIRED("取っておいた結果はもうありません。必要なら、SQLを実行し直してください。"),
     BUSY("同じ接続先で別のSQLを実行中です。少し待ってからやり直してください。"),
     INVALID_ARGUMENT("入力を直してください。"),
-    INTERNAL_ERROR("dbmcpの中で問題が起きました。利用者に伝えてください。");
+    INTERNAL_ERROR("DB MCPの中で問題が起きました。利用者に伝えてください。");
 
     public final String guidance;
 

@@ -35,7 +35,7 @@ class ServeE2eTest {
             t.finish(0);
         }
 
-        Map<?, ?> server = (Map<?, ?>) ((Map<?, ?>) UserHome.json(Files.readString(home.root.resolve(".claude.json"))).get("mcpServers")).get("dbmcp");
+        Map<?, ?> server = (Map<?, ?>) ((Map<?, ?>) UserHome.json(Files.readString(home.root.resolve(".claude.json"))).get("mcpServers")).get("db-mcp");
         List<String> command = Stream.concat(Stream.of(server.get("command")), ((List<?>) server.get("args")).stream()).map(Object::toString).toList();
         Process p = home.start(new ProcessBuilder(command).redirectError(dir.resolve("serve.err").toFile()));
         try (BufferedReader in = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8)); OutputStream out = p.getOutputStream()) {

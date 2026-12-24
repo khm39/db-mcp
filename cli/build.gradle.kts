@@ -1,6 +1,6 @@
 plugins {
-    id("dbmcp.driver-tests-conventions")
-    id("dbmcp.fat-jar-conventions")
+    id("db-mcp.driver-tests-conventions")
+    id("db-mcp.fat-jar-conventions")
 }
 
 val workerJar = configurations.dependencyScope("workerJar")
@@ -29,7 +29,7 @@ tasks.processResources {
 }
 
 tasks.shadowJar {
-    archiveBaseName = "dbmcp"
+    archiveBaseName = "db-mcp"
     manifest {
         attributes("Main-Class" to "com.kuraft.dbmcp.cli.Main")
     }
@@ -51,7 +51,7 @@ testing {
             targets.configureEach {
                 testTask {
                     shouldRunAfter(tasks.test)
-                    jvmArgumentProviders.add(JarsProperty("dbmcp.test.jar", files(tasks.shadowJar)))
+                    jvmArgumentProviders.add(JarsProperty("db-mcp.test.jar", files(tasks.shadowJar)))
                     // 試験はそれぞれ自分のホームとDBを持つので、同時に流せる
                     systemProperty("junit.jupiter.execution.parallel.enabled", true)
                     systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")

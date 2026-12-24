@@ -26,7 +26,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
-/** dbmcp connection … */
+/** db-mcp connection … */
 final class Connections {
     /** 入力されたパスワード。使い終わったら中身を消す。 */
     private static final class Passwords implements AutoCloseable {
@@ -69,7 +69,7 @@ final class Connections {
             t.print("登録しました: " + home.display(home.connectionConfig(name)));
             Doctor.Account result = verify(c, passwords);
             t.print("");
-            t.print(result == Doctor.Account.FAILED ? "登録は残してあります。直した後に dbmcp doctor " + name + " で確かめてください"
+            t.print(result == Doctor.Account.FAILED ? "登録は残してあります。直した後に db-mcp doctor " + name + " で確かめてください"
                     : "使えるようになりました。Claude Codeの再起動は要りません");
         }
     }
@@ -140,7 +140,7 @@ final class Connections {
                 names.add(c.name());
                 labels.add(c.label() + "（ダウンロードする）");
             }
-        t.print("ほかのDBを使うときは、先に dbmcp driver add <jar> でjarを登録してください。");
+        t.print("ほかのDBを使うときは、先に db-mcp driver add <jar> でjarを登録してください。");
         String name = names.get(t.choose("ドライバ", labels, -1));
         DriverConfig d = store.drivers().get(name);
         if (d == null || !d.installed(home)) {
@@ -201,7 +201,7 @@ final class Connections {
         Path file = home.connectionConfig(name);
         if (c.environment() == Environment.PRODUCTION)
             throw new Stop("環境が本番なので、このコマンドでは書き込みを用意しません。\nそれでも書き込むなら、" + home.display(file)
-                    + " に [write] を足し、[permissions] を直してから、dbmcp connection approve " + name + " を実行してください");
+                    + " に [write] を足し、[permissions] を直してから、db-mcp connection approve " + name + " を実行してください");
         try (Passwords passwords = new Passwords()) {
             Account write = c.write();
             if (write == null) write = writeAccount(e.driver(), passwords);
@@ -221,7 +221,7 @@ final class Connections {
                     now = null;
                 }
                 if (now == null || !now.config().canonical(e.driver()).equals(wanted.canonical(e.driver())))
-                    throw new Stop("設定ファイルの書き方が変わっているので、自動では直せませんでした。何も変えていません。\n" + home.display(file) + " を手で直し、dbmcp connection approve " + name + " を実行してください");
+                    throw new Stop("設定ファイルの書き方が変わっているので、自動では直せませんでした。何も変えていません。\n" + home.display(file) + " を手で直し、db-mcp connection approve " + name + " を実行してください");
                 List<String> changes = new Approvals(home).differences(key, now);
                 if (!changes.isEmpty()) {
                     t.print("変わるところ:");
@@ -287,7 +287,7 @@ final class Connections {
 
     static void list(ConfigStore store, java.util.function.Consumer<String> out) {
         var all = store.connections().values();
-        if (all.isEmpty()) out.accept("接続先はありません。dbmcp connection add で追加できます");
+        if (all.isEmpty()) out.accept("接続先はありません。db-mcp connection add で追加できます");
         Approvals approvals = new Approvals(store.home());
         for (Entry e : all) {
             if (!e.usable()) {

@@ -5,12 +5,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-/** ~/.dbmcp の中の場所。 */
+/** ~/.db-mcp の中の場所。 */
 public record Home(Path root) {
-    /** 環境変数 DBMCP_HOME は、試験などで別の場所を使うときのもの。 */
+    /** 環境変数 DB_MCP_HOME は、試験などで別の場所を使うときのもの。 */
     public static Home standard() {
-        String other = System.getenv("DBMCP_HOME");
-        return new Home(other == null || other.isBlank() ? Path.of(System.getProperty("user.home"), ".dbmcp") : Path.of(other).toAbsolutePath());
+        String other = System.getenv("DB_MCP_HOME");
+        return new Home(other == null || other.isBlank() ? Path.of(System.getProperty("user.home"), ".db-mcp") : Path.of(other).toAbsolutePath());
     }
 
     public Path app() { return root.resolve("app"); }

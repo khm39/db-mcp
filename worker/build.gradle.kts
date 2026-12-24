@@ -1,5 +1,5 @@
 plugins {
-    id("dbmcp.fat-jar-conventions")
+    id("db-mcp.fat-jar-conventions")
 }
 
 dependencies {

@@ -23,7 +23,7 @@ import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import org.eclipse.aether.artifact.Artifact;
 
-/** dbmcp driver … */
+/** db-mcp driver … */
 final class Drivers {
     private final ConfigStore store;
     private final Home home;
@@ -50,7 +50,7 @@ final class Drivers {
         String[] at = known != null ? new String[] {known.group(), known.artifact(), known.version()} : name.split(":");
         if (at.length != 3 || Stream.of(at).anyMatch(x -> !x.matches("[A-Za-z0-9_.-]+")))
             throw new Stop("名前が違います: " + name + "\n使える名前: " + String.join("、", Catalog.ALL.stream().map(Catalog::name).toList())
-                    + "\nほかの製品や版は org.postgresql:postgresql:42.7.15 の形で指定するか、手元のjarを dbmcp driver add <jar> で登録してください");
+                    + "\nほかの製品や版は org.postgresql:postgresql:42.7.15 の形で指定するか、手元のjarを db-mcp driver add <jar> で登録してください");
         Catalog c = Catalog.byArtifact(at[0], at[1]);
         boolean pinned = c != null && c.version().equals(at[2]);
         String repository = store.settings().mavenRepository();
@@ -69,7 +69,7 @@ final class Drivers {
             }
             t.print("ライセンス: " + (c != null ? c.license() + "  " + c.licenseUrl()
                     : found.license() == null ? "記載なし。配布元で確かめてください" : found.license() + "  " + (found.licenseUrl() == null ? "" : found.licenseUrl())));
-            t.print("版の確認: " + (pinned ? "中身がdbmcpに組み込んだSHA-256と同じかを確かめます" : "未確認の版です。壊れていないことは確かめますが、本物かどうかまでは確かめられません"));
+            t.print("版の確認: " + (pinned ? "中身がDB MCPに組み込んだSHA-256と同じかを確かめます" : "未確認の版です。壊れていないことは確かめますが、本物かどうかまでは確かめられません"));
             if (!t.confirm("ライセンスを確かめました。ダウンロードして登録しますか", false)) throw new Stop("やめました。何も登録していません");
 
             List<Path> files = new ArrayList<>();
@@ -77,9 +77,9 @@ final class Drivers {
                 Path f = maven.download(a);
                 String wanted = files.isEmpty() ? c == null ? null : c.sha256() : Catalog.COMPANIONS.get(a.getGroupId() + ":" + a.getArtifactId() + ":" + a.getVersion());
                 if (pinned && wanted == null)
-                    throw new Stop(a.getArtifactId() + " は、dbmcpの一覧にないjarです。登録していません。dbmcpの不具合なので、知らせてください");
+                    throw new Stop(a.getArtifactId() + " は、DB MCPの一覧にないjarです。登録していません。DB MCPの不具合なので、知らせてください");
                 if (pinned && !sha256(f).equals(wanted))
-                    throw new Stop(a.getArtifactId() + " のjarが、dbmcpに組み込んだSHA-256と違います。登録していません。入手元を確かめてください");
+                    throw new Stop(a.getArtifactId() + " のjarが、DB MCPに組み込んだSHA-256と違います。登録していません。入手元を確かめてください");
                 files.add(f);
             }
             String driverName = c != null ? c.name() : at[1].replaceAll("[^A-Za-z0-9_-]", "-");
@@ -107,7 +107,7 @@ final class Drivers {
         if (Files.exists(home.driverConfig(name))) {
             DriverConfig old = store.drivers().get(name);
             t.print("ドライバ " + name + " は登録済みです" + (old == null ? "" : ": " + old.source()));
-            if (!t.confirm("置き換えますか。使っている接続先は、dbmcp connection approve での承認し直しが要ります", false)) throw new Stop("やめました。元の登録のままです");
+            if (!t.confirm("置き換えますか。使っている接続先は、db-mcp connection approve での承認し直しが要ります", false)) throw new Stop("やめました。元の登録のままです");
         }
         List<Jar> jars = new ArrayList<>();
         for (Path f : files) {

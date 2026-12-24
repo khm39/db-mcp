@@ -229,7 +229,7 @@ class ServiceTest {
         Files.writeString(file, Files.readString(file) + "[limits]\nmax_rows = 10\n");
         DbmcpException x = assertThrows(DbmcpException.class, () -> query("pg", null, "SELECT 1"));
         assertEquals(ErrorCode.CONFIG_CHANGED, x.code);
-        assertTrue(Service.describe(x).endsWith("dbmcp connection approve pg"));
+        assertTrue(Service.describe(x).endsWith("db-mcp connection approve pg"));
         assertTrue(s.listConnections().toString().contains("usable=false"));
         // 承認の待ち時間に書き換えられた場合
         t.connection("ask", "postgresql", TestDb.PG.url(), "ro", "ro-secret-pw", "[permissions]\nread = \"ask\"\n");
@@ -276,7 +276,7 @@ class ServiceTest {
         t.connection("badpw", "postgresql", TestDb.PG.url(), "ro", "wrong-password", "");
         DbmcpException x = assertThrows(DbmcpException.class, () -> query("badpw", null, "SELECT 1"));
         assertEquals(ErrorCode.CONNECTION_FAILED, x.code);
-        assertTrue(Service.describe(x).endsWith("dbmcp doctor badpw"));
+        assertTrue(Service.describe(x).endsWith("db-mcp doctor badpw"));
         assertFalse(Service.describe(x).contains("wrong-password"));
         t.connection("nopw", "postgresql", TestDb.PG.url(), "ro", "x", "");
         new com.kuraft.dbmcp.core.secret.Vault(t.home).remove("nopw");

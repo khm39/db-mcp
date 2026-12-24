@@ -137,7 +137,7 @@ final class Changes {
         if (st.returning()) kinds.add(SqlKind.READ);
         Guard.refuseDenied(e, kinds, record);
         if (e.config().write() == null)
-            throw new DbmcpException(ErrorCode.WRITE_ACCOUNT_MISSING, "接続先 " + e.name() + " には、書き込み用の設定がありません", "dbmcp connection write " + e.name());
+            throw new DbmcpException(ErrorCode.WRITE_ACCOUNT_MISSING, "接続先 " + e.name() + " には、書き込み用の設定がありません", "db-mcp connection write " + e.name());
         boolean reversible = accounts.reversible(caller, e, kind(st));
         if (!reversible && kinds.remove(SqlKind.CHANGE)) kinds.add(SqlKind.RISKY_CHANGE);
         Guard.refuseDenied(e, kinds, record);

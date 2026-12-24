@@ -62,6 +62,6 @@ final class H2Profile extends Profile {
             return account(false, List.of("管理者のアカウントです。" + (ownFile ? "DBのファイルは読み取り専用で開いているので変わりませんが、" : "DBに書き込めます。また、")
                     + "SQLの中の関数（FILE_WRITEなど）で、ほかのファイルを書いたり読んだりできます"));
         if (ownFile && admin != null) return account(true, List.of("DBのファイルを読み取り専用で開いていて、管理者のアカウントでもありません"));
-        return account(null, List.of("サーバーを通すH2では、権限の一覧から確かめる方法がありません。dbmcp doctor <名前> --write-test で確かめてください"));
+        return account(null, List.of("サーバーを通すH2では、権限の一覧から確かめる方法がありません。db-mcp doctor <名前> --write-test で確かめてください"));
     }
 }

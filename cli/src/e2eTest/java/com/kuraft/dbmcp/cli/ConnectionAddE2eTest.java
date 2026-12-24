@@ -9,7 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** dbmcp connection add と driver。ドライバのダウンロードから、使えるようになるまで。 */
+/** db-mcp connection add と driver。ドライバのダウンロードから、使えるようになるまで。 */
 class ConnectionAddE2eTest {
     @TempDir Path dir;
     UserHome home;

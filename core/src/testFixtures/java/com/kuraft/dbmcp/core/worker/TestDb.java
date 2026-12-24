@@ -32,9 +32,9 @@ public enum TestDb {
     }
 
     /** ビルドが用意した、試験用のjar。一緒に要るjarも含む。 */
-    public static List<Path> jars() { return paths("dbmcp.test.drivers"); }
+    public static List<Path> jars() { return paths("db-mcp.test.drivers"); }
 
-    public static Path workerJar() { return paths("dbmcp.test.workerJar").getFirst(); }
+    public static Path workerJar() { return paths("db-mcp.test.workerJar").getFirst(); }
 
     private static List<Path> paths(String property) {
         String value = System.getProperty(property);

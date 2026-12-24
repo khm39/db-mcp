@@ -75,7 +75,7 @@ public final class ConfigStore {
         Entry e = entry(home.connectionConfig(name), settings());
         if (!e.usable()) throw new DbmcpException(ErrorCode.CONNECTION_DISABLED, "接続先 " + name + " の設定に間違いがあります: " + String.join(" / ", e.problems));
         if (e.driver == null || !e.driver.installed(home))
-            throw new DbmcpException(ErrorCode.DRIVER_NOT_INSTALLED, "ドライバ " + e.config.driver() + " がありません", "dbmcp driver install " + e.config.driver());
+            throw new DbmcpException(ErrorCode.DRIVER_NOT_INSTALLED, "ドライバ " + e.config.driver() + " がありません", "db-mcp driver install " + e.config.driver());
         return e;
     }
 

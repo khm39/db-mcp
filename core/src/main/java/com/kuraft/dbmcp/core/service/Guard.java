@@ -153,7 +153,7 @@ final class Guard {
         }
         // 答えを待つ間に設定が変わっていたら、承認した内容とは別のものになる。
         if (!Approvals.fingerprint(databases.approved(e.name())).equals(fingerprint))
-            throw new DbmcpException(ErrorCode.CONFIG_CHANGED, "確認の間に、接続先の設定が変わりました。もう一度実行してください", "dbmcp connection approve " + e.name());
+            throw new DbmcpException(ErrorCode.CONFIG_CHANGED, "確認の間に、接続先の設定が変わりました。もう一度実行してください", "db-mcp connection approve " + e.name());
     }
 
     /** 答えを待つ。待つ間に止められたら、フォームが開いたままでも待つのをやめる。 */
@@ -164,7 +164,7 @@ final class Guard {
             try {
                 answer.complete(caller.approver().ask(message, offerSession));
             } catch (RuntimeException x) {
-                System.err.println("dbmcp: 確認のフォームを出せませんでした: " + x);
+                System.err.println("db-mcp: 確認のフォームを出せませんでした: " + x);
                 answer.complete(Answer.NO_ANSWER);
             }
         });
@@ -188,7 +188,7 @@ final class Guard {
         }
     }
 
-    /** 前の起動のときに残ったものを消す。同時に動くほかのdbmcpのものは残す。 */
+    /** 前の起動のときに残ったものを消す。同時に動くほかのDB MCPのものは残す。 */
     void cleanUp() {
         Instant old = Instant.now().minus(1, ChronoUnit.HOURS);
         try (DirectoryStream<Path> files = Files.newDirectoryStream(home.pending(), "*.sql")) {

@@ -41,7 +41,7 @@ class ConnectionChangeE2eTest {
         Files.writeString(file, Files.readString(file) + "\n[limits]\nmax_rows = 5\n");
         Output stopped = home.withoutTerminal("doctor", "dev-pg");
         assertEquals(1, stopped.exit());
-        assertTrue(stopped.out().contains("dbmcp connection approve dev-pg"), stopped.out());
+        assertTrue(stopped.out().contains("db-mcp connection approve dev-pg"), stopped.out());
 
         try (Tty t = home.dbmcp("connection", "approve", "dev-pg")) {
             t.expect("\\+ limits.max_rows = 5");

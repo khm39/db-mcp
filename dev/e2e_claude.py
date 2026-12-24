@@ -4,11 +4,11 @@ import glob, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 from ttytool import Tty
 
 JAR, DRIVER, SQL = sys.argv[1:]
-WORK = tempfile.mkdtemp(prefix='dbmcp-claude-')
+WORK = tempfile.mkdtemp(prefix='db-mcp-claude-')
 HOME = WORK + '/home'
 PROJECT = WORK + '/proj'
-CONNECTIONS = pathlib.Path(HOME, '.dbmcp/config/connections')
-DBMCP = HOME + '/.dbmcp/bin/dbmcp'
+CONNECTIONS = pathlib.Path(HOME, '.db-mcp/config/connections')
+DBMCP = HOME + '/.db-mcp/bin/db-mcp'
 ENV = {'PATH': os.environ['PATH'], 'HOME': HOME, 'LANG': 'C.UTF-8', 'TERM': 'xterm', 'JAVA_TOOL_OPTIONS': '-Duser.home=' + HOME}
 # フォームの選択肢まで下がるキー
 PICK = {'once': [], 'session': ['Down'], 'deny': ['Down', 'Down']}
@@ -16,7 +16,7 @@ PICK = {'once': [], 'session': ['Down'], 'deny': ['Down', 'Down']}
 
 # ---- 画面 ----
 
-def tmux(*args): return subprocess.run(['tmux', '-L', 'dbmcp-e2e', *args], capture_output=True, text=True).stdout
+def tmux(*args): return subprocess.run(['tmux', '-L', 'db-mcp-e2e', *args], capture_output=True, text=True).stdout
 
 
 def screen(): return tmux('capture-pane', '-p')
@@ -65,7 +65,7 @@ def answer(choice):
 
 def log():
     """終わった呼び出しの記録。"""
-    records = [json.loads(line) for f in sorted(glob.glob(HOME + '/.dbmcp/logs/*/*.jsonl')) for line in open(f)]
+    records = [json.loads(line) for f in sorted(glob.glob(HOME + '/.db-mcp/logs/*/*.jsonl')) for line in open(f)]
     return [r for r in records if r.get('connection') in ('dev-ask', 'dev-free') and r['tool'].startswith('execute_') and 'phase' not in r]
 
 
@@ -119,7 +119,7 @@ def connection(name, permission):
 
 
 def install(url):
-    """利用者と同じ手順で、dbmcp を入れて接続先を登録する。"""
+    """利用者と同じ手順で、DB MCP を入れて接続先を登録する。"""
     t = Tty(['java', '-jar', JAR, 'setup'], ENV)
     t.answer('行いますか', '')
     done(t)
@@ -148,10 +148,10 @@ def prepare(url):
     os.makedirs(HOME)
     os.makedirs(PROJECT)
     install(url)
-    # 初回の案内を済ませたことにする。mcpServers は dbmcp setup が書いたものを、そのまま使う。
+    # 初回の案内を済ませたことにする。mcpServers は db-mcp setup が書いたものを、そのまま使う。
     file = pathlib.Path(HOME, '.claude.json')
     settings = json.loads(file.read_text())
-    assert 'dbmcp' in settings['mcpServers']
+    assert 'db-mcp' in settings['mcpServers']
     settings.update(hasCompletedOnboarding=True, theme='dark', customApiKeyResponses={'approved': ['sk-dummy'], 'rejected': []})
     settings.setdefault('projects', {})[PROJECT] = {'hasTrustDialogAccepted': True, 'hasCompletedProjectOnboarding': True}
     file.write_text(json.dumps(settings, indent=1))

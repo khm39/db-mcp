@@ -189,13 +189,13 @@ class WorkerProcessTest {
         TestDb.H2.run(url, "sa", "pw", "SELECT 1");
         try (WorkerProcess admin = TestDb.H2.start(url, "sa", "pw")) {
             for (String step : List.of("create", "visible", "rollback", "prepare")) {
-                Map<String, Object> r = admin.call(Map.of("type", "writeTest", "step", step, "table", "dbmcp_test_abcd1234"), T);
+                Map<String, Object> r = admin.call(Map.of("type", "writeTest", "step", step, "table", "db_mcp_test_abcd1234"), T);
                 assertEquals(1, r.get("rows"), step);
                 if (step.equals("prepare")) assertNotNull(r.get("badColumn"));
             }
-            Map<String, Object> refused = admin.call(Map.of("type", "writeTest", "step", "refused", "table", "dbmcp_test_abcd1234"), T);
+            Map<String, Object> refused = admin.call(Map.of("type", "writeTest", "step", "refused", "table", "db_mcp_test_abcd1234"), T);
             assertNull(refused.get("insert"), "管理者なので通ってしまう");
-            admin.call(Map.of("type", "writeTest", "step", "drop", "table", "dbmcp_test_abcd1234"), T);
+            admin.call(Map.of("type", "writeTest", "step", "drop", "table", "db_mcp_test_abcd1234"), T);
             assertEquals(ErrorCode.DRIVER_FAILED, fails(admin, Map.of("type", "writeTest", "step", "drop", "table", "orders")).code);
             assertEquals("[[1]]", rows(admin.call(query("SELECT 1"), T)).toString());
             assertEquals(false, admin.call(Map.of("type", "check"), T).get("accountReadOnly"));
@@ -221,7 +221,7 @@ class WorkerProcessTest {
         Files.delete(dir.resolve("app2.mv.db"));
         Path left = Files.createDirectories(TestDb.work().resolve("999999999-left"));
         try (WorkerProcess w = TestDb.H2.start(url, "sa", "")) {
-            assertFalse(Files.exists(left), "先に終わったdbmcpの残りは消す");
+            assertFalse(Files.exists(left), "先に終わったDB MCPの残りは消す");
             assertEquals(false, w.call(Map.of("type", "check"), T).get("accountReadOnly"));
             assertEquals("90097", fails(w, query("INSERT INTO t VALUES (2)")).sqlState);
         }

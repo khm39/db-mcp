@@ -25,7 +25,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
-/** dbmcp を使う人のホームフォルダ。ビルドしたjarを、本物の端末と環境変数で動かす。 */
+/** DB MCP を使う人のホームフォルダ。ビルドしたjarを、本物の端末と環境変数で動かす。 */
 final class UserHome {
     /** 権限のひな型「開発用」と同じ。 */
     static final Map<SqlKind, Permission> FREELY = Map.of(SqlKind.READ, Permission.ALLOW, SqlKind.CHANGE, Permission.ALLOW,
@@ -37,17 +37,17 @@ final class UserHome {
             SqlKind.RISKY_CHANGE, Permission.DENY, SqlKind.SCHEMA, Permission.DENY);
     private static final String JAVA = Path.of(System.getProperty("java.home"), "bin", "java").toString();
 
-    /** Claude Codeの代わり。dbmcp setup が登録に使うコマンドだけを受け付ける。本物とは、リリース前に dev/e2e_claude.py で試す。 */
+    /** Claude Codeの代わり。db-mcp setup が登録に使うコマンドだけを受け付ける。本物とは、リリース前に dev/e2e_claude.py で試す。 */
     private static final String FAKE_CLAUDE = """
         #!/bin/sh
-        [ "$1 $2 $3 $4 $5 $6 $8 $#" = "mcp add --scope user dbmcp -- serve 8" ] || exit 1
-        printf '{"mcpServers": {"dbmcp": {"type": "stdio", "command": "%s", "args": ["%s"]}}}' "$7" "$8" > "$HOME/.claude.json"
+        [ "$1 $2 $3 $4 $5 $6 $8 $#" = "mcp add --scope user db-mcp -- serve 8" ] || exit 1
+        printf '{"mcpServers": {"db-mcp": {"type": "stdio", "command": "%s", "args": ["%s"]}}}' "$7" "$8" > "$HOME/.claude.json"
         """;
 
     final Path root;
     private TestHome dbmcp;
 
-    /** dbmcp をまだ入れていないホーム。 */
+    /** DB MCP をまだ入れていないホーム。 */
     UserHome(Path root) throws Exception {
         this.root = Files.createDirectories(root);
         Path claude = Files.createDirectories(root.resolve("bin")).resolve("claude");
@@ -55,7 +55,7 @@ final class UserHome {
         Files.setPosixFilePermissions(claude, PosixFilePermissions.fromString("rwx------"));
     }
 
-    /** dbmcp setup を済ませ、ドライバの入手元を手元のリポジトリに変えたホーム。 */
+    /** db-mcp setup を済ませ、ドライバの入手元を手元のリポジトリに変えたホーム。 */
     static UserHome installed(Path root) throws Exception {
         UserHome home = new UserHome(root);
         try (Tty t = home.setup()) {
@@ -67,16 +67,16 @@ final class UserHome {
         return home;
     }
 
-    Tty setup() throws Exception { return new Tty(List.of(JAVA, "-jar", System.getProperty("dbmcp.test.jar"), "setup"), environment()); }
+    Tty setup() throws Exception { return new Tty(List.of(JAVA, "-jar", System.getProperty("db-mcp.test.jar"), "setup"), environment()); }
 
-    Path script() { return root.resolve(".dbmcp/bin/dbmcp"); }
+    Path script() { return root.resolve(".db-mcp/bin/db-mcp"); }
 
-    /** 端末で dbmcp を動かす。 */
+    /** 端末で db-mcp を動かす。 */
     Tty dbmcp(String... arguments) throws Exception { return new Tty(command(arguments), environment()); }
 
     record Output(int exit, String out, String err) {}
 
-    /** 端末でない所（AIのBashやスクリプト）から dbmcp を動かす。 */
+    /** 端末でない所（AIのBashやスクリプト）から db-mcp を動かす。 */
     Output withoutTerminal(String... arguments) throws Exception {
         Path out = Files.createTempFile(root, "out", ".txt"), err = Files.createTempFile(root, "err", ".txt");
         ProcessBuilder b = new ProcessBuilder(command(arguments)).redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile()))
@@ -105,9 +105,9 @@ final class UserHome {
         return e;
     }
 
-    /** 入れてある ~/.dbmcp。画面を通さずに準備するために使う。 */
+    /** 入れてある ~/.db-mcp。画面を通さずに準備するために使う。 */
     TestHome dbmcp() throws Exception {
-        if (dbmcp == null) dbmcp = new TestHome(root.resolve(".dbmcp"));
+        if (dbmcp == null) dbmcp = new TestHome(root.resolve(".db-mcp"));
         return dbmcp;
     }
 

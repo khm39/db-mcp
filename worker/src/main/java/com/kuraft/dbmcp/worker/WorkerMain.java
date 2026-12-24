@@ -40,7 +40,7 @@ public final class WorkerMain {
                 }
             }
         } catch (IOException e) {
-            System.err.println("dbmcp-worker: " + e.getMessage());
+            System.err.println("db-mcp-worker: " + e.getMessage());
             exit = 1;
         }
         // 実行中のSQLやドライバのスレッドを待たない。
@@ -69,7 +69,7 @@ public final class WorkerMain {
         try {
             Frames.write(out, reply);
         } catch (IOException e) {
-            System.err.println("dbmcp-worker: " + e.getMessage());
+            System.err.println("db-mcp-worker: " + e.getMessage());
             Runtime.getRuntime().halt(2);
         }
     }

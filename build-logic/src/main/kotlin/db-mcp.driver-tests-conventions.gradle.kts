@@ -1,6 +1,6 @@
 // 本物のJDBCドライバを使う試験があるモジュールの設定。ドライバは試験のクラスパスには入れず、場所だけを渡す
 plugins {
-    id("dbmcp.java-conventions")
+    id("db-mcp.java-conventions")
 }
 
 val libs = the<VersionCatalogsExtension>().named("libs")
@@ -20,5 +20,5 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
-    jvmArgumentProviders.add(JarsProperty("dbmcp.test.drivers", files(driverJars)))
+    jvmArgumentProviders.add(JarsProperty("db-mcp.test.drivers", files(driverJars)))
 }

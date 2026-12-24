@@ -10,7 +10,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** dbmcp setup */
+/** db-mcp setup */
 class SetupE2eTest {
     private static final String SETTINGS = """
         {
@@ -36,12 +36,12 @@ class SetupE2eTest {
         assertEquals("Read(./.env)", ((List<?>) ((Map<?, ?>) s.get("permissions")).get("deny")).getFirst());
         assertEquals(2, ((List<?>) ((Map<?, ?>) s.get("hooks")).get("PreToolUse")).size());
         try (Stream<Path> files = Files.list(settings.getParent())) {
-            List<Path> backups = files.filter(f -> f.getFileName().toString().matches("settings\\.json\\.dbmcp-.*\\.bak")).toList();
+            List<Path> backups = files.filter(f -> f.getFileName().toString().matches("settings\\.json\\.db-mcp-.*\\.bak")).toList();
             assertEquals(1, backups.size());
             assertEquals(SETTINGS, Files.readString(backups.getFirst()));
         }
         Map<?, ?> servers = (Map<?, ?>) UserHome.json(Files.readString(dir.resolve(".claude.json"))).get("mcpServers");
-        Map<?, ?> server = (Map<?, ?>) servers.get("dbmcp");
+        Map<?, ?> server = (Map<?, ?>) servers.get("db-mcp");
         assertEquals(home.script().toString(), server.get("command"));
         assertEquals(List.of("serve"), server.get("args"));
 

@@ -45,7 +45,7 @@ final class Journal {
             if (x.sqlState != null) record.put("sqlState", x.sqlState);
         } catch (RuntimeException x) {
             // 予想外の異常でも、中身をAIに見せずに終える。
-            System.err.println("dbmcp: " + x);
+            System.err.println("db-mcp: " + x);
             for (StackTraceElement s : x.getStackTrace()) System.err.println("    at " + s);
             failure = new DbmcpException(ErrorCode.INTERNAL_ERROR, x.getClass().getSimpleName());
         }
@@ -56,8 +56,8 @@ final class Journal {
         try {
             log.write(record);
         } catch (IOException | RuntimeException x) {
-            System.err.println("dbmcp: 記録を書けません: " + x);
-            if (result != null) addWarning(result, "dbmcpの記録を書けませんでした。利用者に伝えてください");
+            System.err.println("db-mcp: 記録を書けません: " + x);
+            if (result != null) addWarning(result, "DB MCPの記録を書けませんでした。利用者に伝えてください");
         }
         if (failure != null) throw failure;
         return result;

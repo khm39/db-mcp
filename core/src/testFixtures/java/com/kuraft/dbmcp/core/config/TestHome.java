@@ -8,7 +8,7 @@ import com.kuraft.dbmcp.core.worker.TestDb;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** 使い捨ての ~/.dbmcp を作る。 */
+/** 使い捨ての ~/.db-mcp を作る。 */
 public final class TestHome {
     public final Home home;
     public final ConfigStore store;

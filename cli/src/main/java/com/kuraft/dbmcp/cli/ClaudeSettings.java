@@ -11,10 +11,10 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** Claude Codeの settings.json に、dbmcpのルールとフックを足したり外したりする。ほかの設定は変えない。 */
+/** Claude Codeの settings.json に、DB MCPのルールとフックを足したり外したりする。ほかの設定は変えない。 */
 final class ClaudeSettings {
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    static final String ALLOW = "mcp__dbmcp__*";
+    static final String ALLOW = "mcp__db-mcp__*";
 
     private final ObjectNode root;
     private final List<String> deny;
@@ -25,9 +25,9 @@ final class ClaudeSettings {
         UnusableException(String message) { super(message, null, false, false); }
     }
 
-    /** homeRule は、権限のルールで ~/.dbmcp を表す書き方。 */
+    /** homeRule は、権限のルールで ~/.db-mcp を表す書き方。 */
     ClaudeSettings(String text, String homeRule) throws UnusableException {
-        this.deny = List.of("mcp__dbmcp__sync_session", "Read(" + homeRule + "/**)", "Edit(" + homeRule + "/**)", "Bash(dbmcp *)");
+        this.deny = List.of("mcp__db-mcp__sync_session", "Read(" + homeRule + "/**)", "Edit(" + homeRule + "/**)", "Bash(db-mcp *)");
         try {
             JsonNode n = text == null || text.isBlank() ? JSON.createObjectNode() : JSON.readTree(text);
             if (!(n instanceof ObjectNode o)) throw new UnusableException("中身が { } の形ではありません");
@@ -43,7 +43,7 @@ final class ClaudeSettings {
         ArrayNode d = array(permissions, "deny", "permissions.");
         for (String rule : deny) addText(d, rule, "permissions.deny");
         ObjectNode hooks = object(root, "hooks");
-        addHook(hooks, "PreToolUse", "mcp__dbmcp__.*", "call");
+        addHook(hooks, "PreToolUse", "mcp__db-mcp__.*", "call");
         addHook(hooks, "SessionEnd", "clear|resume", "end");
     }
 
@@ -95,7 +95,7 @@ final class ClaudeSettings {
     private static ObjectNode hook(String matcher, String event) {
         ObjectNode input = JSON.createObjectNode().put("event", event).put("claudeSessionId", "${session_id}");
         if (event.equals("call")) input.put("toolUseId", "${tool_use_id}");
-        ObjectNode h = JSON.createObjectNode().put("type", "mcp_tool").put("server", "dbmcp").put("tool", "sync_session");
+        ObjectNode h = JSON.createObjectNode().put("type", "mcp_tool").put("server", "db-mcp").put("tool", "sync_session");
         h.set("input", input);
         ObjectNode group = JSON.createObjectNode().put("matcher", matcher);
         group.putArray("hooks").add(h);
@@ -103,7 +103,7 @@ final class ClaudeSettings {
     }
 
     private static boolean ours(JsonNode h) {
-        return "dbmcp".equals(h.path("server").asString("")) && "sync_session".equals(h.path("tool").asString(""));
+        return "db-mcp".equals(h.path("server").asString("")) && "sync_session".equals(h.path("tool").asString(""));
     }
 
     private void addHook(ObjectNode hooks, String event, String matcher, String input) throws UnusableException {
@@ -112,7 +112,7 @@ final class ClaudeSettings {
         for (JsonNode g : groups) if (g.equals(wanted)) return;
         removeHook(hooks, event); // 前の版が足した、古い形
         array(hooks, event, "hooks.").add(wanted);
-        changes.add("+ hooks." + event + ": " + matcher + " のときに dbmcp の sync_session へ会話の番号を知らせる");
+        changes.add("+ hooks." + event + ": " + matcher + " のときに db-mcp の sync_session へ会話の番号を知らせる");
     }
 
     private void removeHook(ObjectNode hooks, String event) {

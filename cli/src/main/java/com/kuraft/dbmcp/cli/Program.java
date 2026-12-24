@@ -12,7 +12,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 
-/** ~/.dbmcp に置くプログラム（app/dbmcp.jar）と、それを起動する bin/dbmcp。 */
+/** ~/.db-mcp に置くプログラム（app/db-mcp.jar）と、それを起動する bin/db-mcp。 */
 final class Program {
     static final boolean WINDOWS = java.io.File.separatorChar == '\\';
     static final List<String> JAVA_OPTIONS = List.of("-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xmx512m", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.awt.headless=true");
@@ -26,9 +26,9 @@ final class Program {
         this.running = running;
     }
 
-    private Path jar() { return home.app().resolve("dbmcp.jar"); }
+    private Path jar() { return home.app().resolve("db-mcp.jar"); }
 
-    Path script() { return home.bin().resolve(WINDOWS ? "dbmcp.cmd" : "dbmcp"); }
+    Path script() { return home.bin().resolve(WINDOWS ? "db-mcp.cmd" : "db-mcp"); }
 
     boolean installed() { return Files.isRegularFile(jar()) && Files.isRegularFile(script()); }
 
@@ -36,7 +36,7 @@ final class Program {
     boolean needsCopy() throws IOException { return running != null && !(Files.isRegularFile(jar()) && Files.isSameFile(jar(), running)); }
 
     void copy() throws IOException {
-        Path temp = Files.createTempFile(home.app(), "dbmcp", ".tmp");
+        Path temp = Files.createTempFile(home.app(), "db-mcp", ".tmp");
         try {
             Files.copy(running, temp, StandardCopyOption.REPLACE_EXISTING);
             SecureFiles.restrict(temp, false);
@@ -60,15 +60,15 @@ final class Program {
             java='%s'
             [ -x "$java" ] || java=java
             dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-            exec "$java" %s -jar "$dir/app/dbmcp.jar" "$@"
+            exec "$java" %s -jar "$dir/app/db-mcp.jar" "$@"
             """.formatted(java.replace("'", "'\\''"), String.join(" ", JAVA_OPTIONS));
     }
 
     private static String windowsScript(String java) {
         // 端末の文字コードに合わせて出力させるため、stdout.encoding は serve のときだけ登録側で指定する。
         String options = String.join(" ", JAVA_OPTIONS.stream().filter(o -> !o.startsWith("-Dstd")).toList());
-        return "@echo off\r\nset \"DBMCP_JAVA=" + java + "\"\r\nif not exist \"%DBMCP_JAVA%\" set \"DBMCP_JAVA=java\"\r\n"
-                + "\"%DBMCP_JAVA%\" " + options + " -jar \"%~dp0..\\app\\dbmcp.jar\" %*\r\n";
+        return "@echo off\r\nset \"DB_MCP_JAVA=" + java + "\"\r\nif not exist \"%DB_MCP_JAVA%\" set \"DB_MCP_JAVA=java\"\r\n"
+                + "\"%DB_MCP_JAVA%\" " + options + " -jar \"%~dp0..\\app\\db-mcp.jar\" %*\r\n";
     }
 
     /** Claude Codeが起動するコマンド。Windowsでは .cmd を直接起動できないので、Javaを直接呼ぶ。 */

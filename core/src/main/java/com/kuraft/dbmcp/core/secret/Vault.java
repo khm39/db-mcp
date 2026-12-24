@@ -75,7 +75,7 @@ public final class Vault {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(mode, key.aes(), new GCMParameterSpec(128, nonce));
-            cipher.updateAAD(Frames.JSON.writeValueAsBytes(List.of("dbmcp-vault-v1", c.name(), use.key(), c.url(), c.account(use).user())));
+            cipher.updateAAD(Frames.JSON.writeValueAsBytes(List.of("db-mcp-vault-v1", c.name(), use.key(), c.url(), c.account(use).user())));
             return cipher.doFinal(input);
         } catch (GeneralSecurityException e) {
             if (mode == Cipher.DECRYPT_MODE) return null;
@@ -84,6 +84,6 @@ public final class Vault {
     }
 
     private static DbmcpException unavailable(String why, ConnectionConfig c) {
-        return new DbmcpException(ErrorCode.SECRET_UNAVAILABLE, why, "dbmcp connection password " + c.name());
+        return new DbmcpException(ErrorCode.SECRET_UNAVAILABLE, why, "db-mcp connection password " + c.name());
     }
 }

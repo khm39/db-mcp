@@ -73,7 +73,7 @@ public final class Service implements AutoCloseable {
                 m.put("canWrite", c.write() != null && c.permissions().entrySet().stream().anyMatch(x -> x.getKey() != SqlKind.READ && x.getValue() != Permission.DENY));
                 try {
                     if (e.driver() == null || !e.driver().installed(databases.store.home()))
-                        problem = describe(new DbmcpException(ErrorCode.DRIVER_NOT_INSTALLED, "ドライバ " + c.driver() + " がありません", "dbmcp driver install " + c.driver()));
+                        problem = describe(new DbmcpException(ErrorCode.DRIVER_NOT_INSTALLED, "ドライバ " + c.driver() + " がありません", "db-mcp driver install " + c.driver()));
                     else databases.checkApproved(e);
                 } catch (DbmcpException x) {
                     problem = describe(x);
@@ -87,7 +87,7 @@ public final class Service implements AutoCloseable {
         }
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("connections", list);
-        if (list.isEmpty()) r.put("hint", "接続先がありません。利用者に、端末で dbmcp connection add を打つよう頼んでください");
+        if (list.isEmpty()) r.put("hint", "接続先がありません。利用者に、端末で db-mcp connection add を打つよう頼んでください");
         return r;
     }
 

@@ -52,7 +52,7 @@ public final class DbmcpServer {
         Thread.ofVirtual().start(service::cleanUp);
 
         McpServer.sync(transport)
-                .serverInfo("dbmcp", version)
+                .serverInfo("db-mcp", version)
                 .instructions(INSTRUCTIONS)
                 .requestTimeout(FORM_TIMEOUT)
                 .capabilities(ServerCapabilities.builder().tools(false).build())
@@ -88,7 +88,7 @@ public final class DbmcpServer {
         } catch (DbmcpException e) {
             return error(Service.describe(e));
         } catch (RuntimeException e) {
-            System.err.println("dbmcp: " + d.name() + ": " + e);
+            System.err.println("db-mcp: " + d.name() + ": " + e);
             return error(ErrorCode.INTERNAL_ERROR + ": " + e.getClass().getSimpleName() + "\n" + ErrorCode.INTERNAL_ERROR.guidance);
         }
     }

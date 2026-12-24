@@ -96,7 +96,7 @@ class ChangeToolsE2eTest {
                 "queryParameterSets", List.of(1), "expectedRowCount", 1, "reason", "x"));
 
         String log = home.withoutTerminal("log", "--connection", "dev-sqlite").out();
-        assertTrue(log.contains("理由: 試験") && log.contains("2行を変更") && log.contains("値と変更前の行: ~/.dbmcp/changes/"), log);
+        assertTrue(log.contains("理由: 試験") && log.contains("2行を変更") && log.contains("値と変更前の行: ~/.db-mcp/changes/"), log);
         assertFalse(log.contains("終わりを記録する前"), log);
     }
 

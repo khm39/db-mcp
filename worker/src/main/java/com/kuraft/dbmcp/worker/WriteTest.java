@@ -54,7 +54,7 @@ final class WriteTest {
                     }
                 }
                 r.put("rows", count(c, table));
-                r.put("badColumn", prepareError(c, "SELECT dbmcp_no_such_column FROM " + table));
+                r.put("badColumn", prepareError(c, "SELECT db_mcp_no_such_column FROM " + table));
             }
             case "drop" -> update(c, "DROP TABLE " + table);
             default -> throw new Failure("DRIVER_FAILED", "知らない手順です: " + step);

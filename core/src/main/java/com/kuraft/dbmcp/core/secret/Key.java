@@ -46,7 +46,7 @@ public final class Key {
 
     /** 用途ごとに別の鍵を導いて、印を作る。 */
     public String mac(String purpose, String text) {
-        byte[] derived = hmac(bytes, "dbmcp/" + purpose + "/v1");
+        byte[] derived = hmac(bytes, "db-mcp/" + purpose + "/v1");
         return Base64.getEncoder().encodeToString(hmac(derived, text));
     }
 

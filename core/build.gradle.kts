@@ -1,5 +1,5 @@
 plugins {
-    id("dbmcp.driver-tests-conventions")
+    id("db-mcp.driver-tests-conventions")
     `java-test-fixtures`
 }
 
@@ -42,7 +42,7 @@ testing {
                     // クラスごとにプロセスもコンテナも分かれるので、同時に流しても混ざらない
                     maxParallelForks = 3
                     forkEvery = 1
-                    jvmArgumentProviders.add(JarsProperty("dbmcp.test.workerJar", files(workerJarFile)))
+                    jvmArgumentProviders.add(JarsProperty("db-mcp.test.workerJar", files(workerJarFile)))
                 }
             }
         }

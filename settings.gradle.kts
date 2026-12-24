@@ -13,7 +13,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "dbmcp"
+rootProject.name = "db-mcp"
 
 include("wire")
 include("worker")

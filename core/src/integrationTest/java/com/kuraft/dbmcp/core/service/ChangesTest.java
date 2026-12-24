@@ -254,7 +254,7 @@ class ChangesTest {
         t.connection("nowrite", "sqlite", url(TestDb.SQLITE), "", "x", "[permissions]\nchange = \"allow\"\n");
         DbmcpException x = fails(() -> change("nowrite", "DELETE FROM w_child WHERE id = 1", 1));
         assertEquals(ErrorCode.WRITE_ACCOUNT_MISSING, x.code);
-        assertTrue(Service.describe(x).endsWith("dbmcp connection write nowrite"));
+        assertTrue(Service.describe(x).endsWith("db-mcp connection write nowrite"));
         assertTrue(s.listConnections().toString().contains("canWrite=true"));
     }
 

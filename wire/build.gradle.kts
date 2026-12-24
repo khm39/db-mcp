@@ -1,5 +1,5 @@
 plugins {
-    id("dbmcp.java-conventions")
+    id("db-mcp.java-conventions")
 }
 
 dependencies {

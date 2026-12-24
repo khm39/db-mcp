@@ -33,7 +33,7 @@ import reactor.core.publisher.Mono;
  */
 final class StdioTransport implements McpServerTransportProvider, McpServerTransport {
     private static final String CANCELLED = "notifications/cancelled";
-    private static final String CONTEXT_KEY = "dbmcp.cancellation";
+    private static final String CONTEXT_KEY = "db-mcp.cancellation";
 
     private final McpJsonMapper json;
     private final BufferedReader in;
@@ -58,7 +58,7 @@ final class StdioTransport implements McpServerTransportProvider, McpServerTrans
         try {
             for (String line; (line = in.readLine()) != null; ) if (!line.isBlank()) receive(line);
         } catch (IOException e) {
-            System.err.println("dbmcp: 標準入力を読めなくなりました: " + e.getMessage());
+            System.err.println("db-mcp: 標準入力を読めなくなりました: " + e.getMessage());
         }
     }
 
@@ -67,7 +67,7 @@ final class StdioTransport implements McpServerTransportProvider, McpServerTrans
         try {
             message = McpSchema.deserializeJsonRpcMessage(json, line);
         } catch (IOException | RuntimeException e) {
-            System.err.println("dbmcp: 読めないメッセージを飛ばしました: " + e.getClass().getSimpleName());
+            System.err.println("db-mcp: 読めないメッセージを飛ばしました: " + e.getClass().getSimpleName());
             return;
         }
         if (message instanceof JSONRPCNotification n && CANCELLED.equals(n.method())) {
@@ -78,7 +78,7 @@ final class StdioTransport implements McpServerTransportProvider, McpServerTrans
         if (message instanceof JSONRPCRequest r) active.put(r.id(), cancellation);
         session.handle(message)
                 .contextWrite(c -> c.put(McpTransportContext.KEY, McpTransportContext.create(Map.of(CONTEXT_KEY, cancellation))))
-                .subscribe(done -> {}, e -> System.err.println("dbmcp: メッセージを処理できませんでした: " + e));
+                .subscribe(done -> {}, e -> System.err.println("db-mcp: メッセージを処理できませんでした: " + e));
     }
 
     private void cancel(JSONRPCNotification n) {

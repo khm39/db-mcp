@@ -61,7 +61,7 @@ class ReadToolsE2eTest {
     }
 
     @Test void toolsDescribeThemselves() {
-        assertEquals("dbmcp", server.client.getServerInfo().name());
+        assertEquals("db-mcp", server.client.getServerInfo().name());
         List<Tool> tools = server.client.listTools().tools();
         assertEquals(15, tools.size());
         for (Tool t : tools) {
@@ -69,7 +69,7 @@ class ReadToolsE2eTest {
             assertEquals(!t.name().endsWith("_change"), t.annotations().readOnlyHint(), t.name());
             assertEquals(t.name().equals("execute_sql_change"), t.annotations().destructiveHint(), t.name());
             assertTrue(t.description().length() > 60, t.name());
-            assertTrue(("mcp__dbmcp__" + t.name()).length() <= 128, t.name());
+            assertTrue(("mcp__db-mcp__" + t.name()).length() <= 128, t.name());
         }
     }
 

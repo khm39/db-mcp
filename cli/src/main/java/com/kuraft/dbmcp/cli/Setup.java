@@ -26,7 +26,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.MissingNode;
 
-/** dbmcp setup。プログラムを ~/.dbmcp に置き、Claude Codeへの登録、権限のルール、フックをまとめて設定する。 */
+/** db-mcp setup。プログラムを ~/.db-mcp に置き、Claude Codeへの登録、権限のルール、フックをまとめて設定する。 */
 final class Setup {
     /** 組織が配る設定。ほかのどの設定よりも優先される。 */
     private static final Path MANAGED = Path.of(Program.WINDOWS ? "C:\\Program Files\\ClaudeCode\\managed-settings.json"
@@ -68,7 +68,7 @@ final class Setup {
             }
             case OTHER -> {
                 ok = false;
-                out.accept("✗ dbmcp という名前で、別のサーバーが登録されています");
+                out.accept("✗ db-mcp という名前で、別のサーバーが登録されています");
             }
         }
         try {
@@ -128,7 +128,7 @@ final class Setup {
             throw new Stop(display(settingsFile()) + " を直せないので、何も書いていません: " + e.getMessage());
         }
         Registration r = registration();
-        if (r == Registration.OTHER) throw new Stop("dbmcp という名前で、別のサーバーがClaude Codeに登録されています。何も書いていません。\n先に claude mcp remove dbmcp で外してください");
+        if (r == Registration.OTHER) throw new Stop("db-mcp という名前で、別のサーバーがClaude Codeに登録されています。何も書いていません。\n先に claude mcp remove db-mcp で外してください");
         boolean copy = program.needsCopy();
 
         t.print("次のことを行います。");
@@ -167,7 +167,7 @@ final class Setup {
         }
         boolean registered = registration() == Registration.OK;
         if (s.changes.isEmpty() && !registered) {
-            t.print("Claude Codeに、dbmcpの設定はありません");
+            t.print("Claude Codeに、DB MCPの設定はありません");
             return;
         }
         t.print("次のものを外します。接続先とパスワード（" + home.display(home.root()) + "）は残します。");
@@ -175,7 +175,7 @@ final class Setup {
         s.changes.forEach(c -> t.print("    " + c));
         if (!t.confirm("行いますか", false)) throw new Stop("やめました。何も書いていません");
         if (!s.changes.isEmpty()) writeSettings(before, s.text(), t);
-        List<String> command = claude("mcp", "remove", "--scope", "user", "dbmcp");
+        List<String> command = claude("mcp", "remove", "--scope", "user", "db-mcp");
         if (registered && !run(command)) t.print("! claude コマンドを実行できませんでした。次のコマンドを自分で打ってください:\n  " + String.join(" ", command));
         t.print("外しました");
     }
@@ -183,7 +183,7 @@ final class Setup {
     // ---- Claude Codeへの登録 ----
 
     private List<String> registerCommand() {
-        List<String> c = claude("mcp", "add", "--scope", "user", "dbmcp", "--");
+        List<String> c = claude("mcp", "add", "--scope", "user", "db-mcp", "--");
         c.addAll(program.serveCommand());
         return c;
     }
@@ -198,7 +198,7 @@ final class Setup {
     Registration registration() throws IOException {
         if (!Files.exists(claudeJson)) return Registration.MISSING;
         try {
-            JsonNode n = JsonMapper.shared().readTree(Files.readAllBytes(claudeJson)).path("mcpServers").path("dbmcp");
+            JsonNode n = JsonMapper.shared().readTree(Files.readAllBytes(claudeJson)).path("mcpServers").path("db-mcp");
             if (n.isMissingNode()) return Registration.MISSING;
             String command = n.path("command").asString("");
             List<String> all = new ArrayList<>(List.of(command));
@@ -252,7 +252,7 @@ final class Setup {
         Files.createDirectories(file.getParent());
         Set<PosixFilePermission> permissions = null;
         if (before != null) {
-            Path backup = file.resolveSibling("settings.json.dbmcp-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".bak");
+            Path backup = file.resolveSibling("settings.json.db-mcp-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".bak");
             Files.copy(file, backup, StandardCopyOption.COPY_ATTRIBUTES);
             t.print("控え: " + display(backup));
             if (Files.getFileAttributeView(file, PosixFileAttributeView.class) != null) permissions = Files.getPosixFilePermissions(file);

@@ -105,7 +105,7 @@ public final class WorkerProcess implements AutoCloseable {
     private static Path temporaryFolder(Path work) throws DbmcpException {
         try {
             SecureFiles.createDirectory(work);
-            // 先に終わったdbmcpの残り。名前の頭に、作ったdbmcpのプロセス番号を入れてある。
+            // 先に終わったDB MCPの残り。名前の頭に、作ったDB MCPのプロセス番号を入れてある。
             try (Stream<Path> s = Files.list(work)) {
                 for (Path p : s.toList()) {
                     String owner = p.getFileName().toString().replaceFirst("-.*", "");

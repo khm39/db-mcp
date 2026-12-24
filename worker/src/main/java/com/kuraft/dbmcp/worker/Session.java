@@ -56,7 +56,7 @@ final class Session {
             try {
                 s.cancel();
             } catch (SQLException | RuntimeException e) {
-                System.err.println("dbmcp-worker: 取り消しを頼めませんでした: " + e.getClass().getSimpleName());
+                System.err.println("db-mcp-worker: 取り消しを頼めませんでした: " + e.getClass().getSimpleName());
             }
         });
     }
@@ -90,7 +90,7 @@ final class Session {
 
     private Map<String, Object> hello(Map<String, Object> m) throws Failure {
         if (!Objects.equals(m.get("protocol"), Frames.PROTOCOL))
-            throw new Failure("DRIVER_FAILED", "通信の版が違います。dbmcpを入れ直してください");
+            throw new Failure("DRIVER_FAILED", "通信の版が違います。DB MCPを入れ直してください");
         if (driver != null) throw new Failure("DRIVER_FAILED", "ドライバは読み込み済みです");
         List<URL> jars = new ArrayList<>();
         try {
@@ -308,7 +308,7 @@ final class Session {
     /** doctor --write-test だけが使う。使い捨ての表のほかには触れない。 */
     private Map<String, Object> writeTest(Map<String, Object> m) throws Failure {
         String table = (String) m.get("table");
-        if (table == null || !table.matches("dbmcp_test_[a-z0-9]{8}")) throw new Failure("DRIVER_FAILED", "試験用の表の名前が違います");
+        if (table == null || !table.matches("db_mcp_test_[a-z0-9]{8}")) throw new Failure("DRIVER_FAILED", "試験用の表の名前が違います");
         try (Connection c = open(Map.of())) {
             return WriteTest.run(c, String.valueOf(m.get("step")), table);
         } catch (SQLException e) {

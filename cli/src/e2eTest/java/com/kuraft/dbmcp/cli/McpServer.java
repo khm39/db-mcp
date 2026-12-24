@@ -28,7 +28,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import reactor.core.publisher.Mono;
 
-/** 動いている dbmcp serve と、公式SDKのクライアント。Claude Codeの代わりに、ツールを呼んで承認フォームに答える。 */
+/** 動いている db-mcp serve と、公式SDKのクライアント。Claude Codeの代わりに、ツールを呼んで承認フォームに答える。 */
 final class McpServer implements AutoCloseable {
     /** 承認フォームへの答え方。 */
     enum Reply {

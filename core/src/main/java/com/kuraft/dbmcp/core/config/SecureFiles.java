@@ -81,7 +81,7 @@ public final class SecureFiles {
 
     public interface Locked<T> { T run() throws IOException; }
 
-    /** 同時に動くほかのdbmcpと、書き込みの順番を分ける。 */
+    /** 同時に動くほかのDB MCPと、書き込みの順番を分ける。 */
     public static <T> T locked(Path lockFile, Locked<T> work) throws IOException {
         synchronized (SecureFiles.class) {
             try (FileChannel c = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); var lock = c.lock()) {

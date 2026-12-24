@@ -20,21 +20,21 @@ import java.util.List;
 public final class Main {
     static final String VERSION = "0.3.1";
     private static final String HELP = """
-        dbmcp %s  DBを読み書きするためのMCPサーバー
+        DB MCP %s  DBを読み書きするためのMCPサーバー
 
-          dbmcp setup [--check | --remove]     Claude Codeへの登録と設定をまとめて行う
-          dbmcp driver install <名前>          JDBCドライバをダウンロードして登録する
-          dbmcp driver add <jar>…              手元のjarを登録する
-          dbmcp driver list                    ドライバの一覧
-          dbmcp connection add                 接続先を追加する
-          dbmcp connection write <名前>        書き込めるようにする（本番を除く）
-          dbmcp connection list                接続先の一覧
-          dbmcp connection remove <名前>       接続先と、保管したパスワードを消す
-          dbmcp connection password <名前>     パスワードを入れ直す
-          dbmcp connection approve <名前>      手で直した設定を確かめて承認する
-          dbmcp doctor <名前> [--write-test]   接続と権限を調べる
-          dbmcp log [--connection <名前>] [--date 2026-12-24] [--count 50] [--errors]
-          dbmcp serve                          MCPサーバーとして動く（Claude Codeが起動する）
+          db-mcp setup [--check | --remove]     Claude Codeへの登録と設定をまとめて行う
+          db-mcp driver install <名前>          JDBCドライバをダウンロードして登録する
+          db-mcp driver add <jar>…              手元のjarを登録する
+          db-mcp driver list                    ドライバの一覧
+          db-mcp connection add                 接続先を追加する
+          db-mcp connection write <名前>        書き込めるようにする（本番を除く）
+          db-mcp connection list                接続先の一覧
+          db-mcp connection remove <名前>       接続先と、保管したパスワードを消す
+          db-mcp connection password <名前>     パスワードを入れ直す
+          db-mcp connection approve <名前>      手で直した設定を確かめて承認する
+          db-mcp doctor <名前> [--write-test]   接続と権限を調べる
+          db-mcp log [--connection <名前>] [--date 2026-12-24] [--count 50] [--errors]
+          db-mcp serve                          MCPサーバーとして動く（Claude Codeが起動する）
         """.formatted(VERSION);
 
     private Main() {}
@@ -109,7 +109,7 @@ public final class Main {
             }
             case "doctor" -> {
                 if (sub.isEmpty() || sub.startsWith("-")) throw usage();
-                if (!Files.isDirectory(home.root())) throw new Stop("まだ使う準備ができていません。dbmcp setup を実行してください");
+                if (!Files.isDirectory(home.root())) throw new Stop("まだ使う準備ができていません。db-mcp setup を実行してください");
                 Doctor doctor = new Doctor(store, workerJar(home), System.out::println);
                 if (rest.equals(List.of(sub, "--write-test"))) return doctor.writeTest(sub, terminal()) ? 0 : 1;
                 if (rest.size() != 1) throw usage();
@@ -167,11 +167,11 @@ public final class Main {
 
     /** 中に入っているドライバ用プロセスのjarを取り出す。版が違えば名前も違うので、動いているものを壊さない。 */
     static Path workerJar(Home home) throws IOException {
-        try (InputStream in = Main.class.getResourceAsStream("/dbmcp-worker.jar")) {
-            if (in == null) throw new IOException("dbmcp-worker.jar が入っていません");
+        try (InputStream in = Main.class.getResourceAsStream("/db-mcp-worker.jar")) {
+            if (in == null) throw new IOException("db-mcp-worker.jar が入っていません");
             byte[] content = in.readAllBytes();
             String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-            Path target = home.app().resolve("dbmcp-worker-" + sha.substring(0, 12) + ".jar");
+            Path target = home.app().resolve("db-mcp-worker-" + sha.substring(0, 12) + ".jar");
             if (!Files.exists(target) || !Drivers.sha256(target).equals(sha)) {
                 SecureFiles.createDirectory(home.app());
                 SecureFiles.write(target, content);

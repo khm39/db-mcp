@@ -14,7 +14,7 @@ class ClaudeSettingsTest {
              "hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"check"}]}],
                       "Stop":[{"hooks":[{"type":"command","command":"bell"}]}]}}""";
 
-    private static ClaudeSettings open(String text) throws Exception { return new ClaudeSettings(text, "~/.dbmcp"); }
+    private static ClaudeSettings open(String text) throws Exception { return new ClaudeSettings(text, "~/.db-mcp"); }
 
     private static String added(String text) throws Exception {
         ClaudeSettings s = open(text);
@@ -25,9 +25,9 @@ class ClaudeSettingsTest {
     @Test void addsRulesAndHooksToNothing() throws Exception {
         for (String empty : new String[] {null, "", "{}"}) {
             JsonNode n = JSON.readTree(added(empty));
-            assertEquals("mcp__dbmcp__*", n.at("/permissions/allow/0").stringValue());
-            assertEquals("mcp__dbmcp__sync_session", n.at("/permissions/deny/0").stringValue());
-            assertEquals("Read(~/.dbmcp/**)", n.at("/permissions/deny/1").stringValue());
+            assertEquals("mcp__db-mcp__*", n.at("/permissions/allow/0").stringValue());
+            assertEquals("mcp__db-mcp__sync_session", n.at("/permissions/deny/0").stringValue());
+            assertEquals("Read(~/.db-mcp/**)", n.at("/permissions/deny/1").stringValue());
             assertEquals("${tool_use_id}", n.at("/hooks/PreToolUse/0/hooks/0/input/toolUseId").stringValue());
             assertEquals("clear|resume", n.at("/hooks/SessionEnd/0/matcher").stringValue());
         }
@@ -55,7 +55,7 @@ class ClaudeSettingsTest {
     @Test void replacesOldFormOfOurHookButKeepsNeighbours() throws Exception {
         JsonNode n = JSON.readTree(added("""
                 {"hooks":{"SessionEnd":[{"matcher":"clear","hooks":[
-                  {"type":"mcp_tool","server":"dbmcp","tool":"sync_session","input":{}},
+                  {"type":"mcp_tool","server":"db-mcp","tool":"sync_session","input":{}},
                   {"type":"command","command":"mine"}]}]}}"""));
         assertEquals(1, n.at("/hooks/SessionEnd/0/hooks").size());
         assertEquals("mine", n.at("/hooks/SessionEnd/0/hooks/0/command").stringValue());

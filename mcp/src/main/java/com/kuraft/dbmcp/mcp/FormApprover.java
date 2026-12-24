@@ -32,7 +32,7 @@ final class FormApprover implements Approver {
             r = exchange.createElicitation(ElicitRequest.builder(message, schema).build());
         } catch (RuntimeException e) {
             // 時間切れ、または相手が途中でいなくなった。どちらも実行しない。
-            System.err.println("dbmcp: 確認の答えがありませんでした: " + e.getClass().getSimpleName());
+            System.err.println("db-mcp: 確認の答えがありませんでした: " + e.getClass().getSimpleName());
             return Answer.NO_ANSWER;
         }
         if (r.action() == ElicitResult.Action.DECLINE) return Answer.DENIED;
