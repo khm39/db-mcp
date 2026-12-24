@@ -58,7 +58,7 @@ final class UserHome {
     /** db-mcp setup を済ませ、ドライバの入手元を手元のリポジトリに変えたホーム。 */
     static UserHome installed(Path root) throws Exception {
         UserHome home = new UserHome(root);
-        try (Tty t = home.setup()) {
+        try (Tty t = home.setup("--client", "claude-code")) {
             t.answer("行いますか", "");
             t.finish(0);
         }
@@ -67,7 +67,12 @@ final class UserHome {
         return home;
     }
 
-    Tty setup() throws Exception { return new Tty(List.of(JAVA, "-jar", System.getProperty("db-mcp.test.jar"), "setup"), environment()); }
+    /** まだ入れていないjarから、端末で db-mcp setup を動かす。 */
+    Tty setup(String... arguments) throws Exception {
+        List<String> c = new ArrayList<>(List.of(JAVA, "-jar", System.getProperty("db-mcp.test.jar"), "setup"));
+        c.addAll(List.of(arguments));
+        return new Tty(c, environment());
+    }
 
     Path script() { return root.resolve(".db-mcp/bin/db-mcp"); }
 

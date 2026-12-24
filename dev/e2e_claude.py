@@ -120,7 +120,7 @@ def connection(name, permission):
 
 def install(url):
     """利用者と同じ手順で、DB MCP を入れて接続先を登録する。"""
-    t = Tty(['java', '-jar', JAR, 'setup'], ENV)
+    t = Tty(['java', '-jar', JAR, 'setup', '--client', 'claude-code'], ENV)
     t.answer('行いますか', '')
     done(t)
     t = db_mcp('driver', 'add', DRIVER)

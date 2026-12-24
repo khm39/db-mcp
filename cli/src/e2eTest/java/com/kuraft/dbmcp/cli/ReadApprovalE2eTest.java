@@ -71,6 +71,26 @@ class ReadApprovalE2eTest {
         assertEquals(4, server.forms.size(), "会話が終われば、許可も終わる");
     }
 
+    /** フックのないアプリでは、AIが sync_session を呼んでも、「このセッション中は許可」は出ない。 */
+    @Test void sessionPermissionNeedsAnAppThatNumbersItsCalls() throws Exception {
+        postgres(Permission.ASK);
+        server = new McpServer(home);
+        server.reply = Reply.ONCE;
+        server.hook("call", "S1", "x");
+        server.ok(TOOL, SELECT);
+        assertEquals(List.of("once", "deny"), McpServer.choices(server.forms.getLast()));
+    }
+
+    @Test void appsThatCannotAskNeverRunWhatNeedsConfirmation() throws Exception {
+        postgres(Permission.ASK);
+        server = new McpServer(home, false);
+        assertTrue(server.fails("APPROVAL_UNAVAILABLE", TOOL, SELECT).contains("このアプリは確認のフォームに対応していません"));
+        server.close();
+        server = new McpServer(home);
+        server.reply = Reply.DECLINE;
+        assertTrue(server.fails("APPROVAL_DECLINED", TOOL, SELECT).contains("アプリが確認のフォームを出さずに断りました"));
+    }
+
     /** AIがフックのふりをして、ほかの会話の許可を使うことはできない。 */
     @Test void aiCannotCallTheHookTool() throws Exception {
         server = new McpServer(home);

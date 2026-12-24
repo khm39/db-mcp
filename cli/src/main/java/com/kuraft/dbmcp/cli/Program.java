@@ -1,5 +1,6 @@
 package com.kuraft.dbmcp.cli;
 
+import com.kuraft.dbmcp.cli.App.Registration;
 import com.kuraft.dbmcp.cli.Terminal.Stop;
 import com.kuraft.dbmcp.core.config.Home;
 import com.kuraft.dbmcp.core.config.SecureFiles;
@@ -11,9 +12,15 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** ~/.db-mcp に置くプログラム（app/db-mcp.jar）と、それを起動する bin/db-mcp。 */
 final class Program {
+    /** アプリに登録する名前。 */
+    static final String NAME = "db-mcp";
     static final boolean WINDOWS = java.io.File.separatorChar == '\\';
     static final List<String> JAVA_OPTIONS = List.of("-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xmx512m", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.awt.headless=true");
 
@@ -42,7 +49,7 @@ final class Program {
             SecureFiles.restrict(temp, false);
             Files.move(temp, jar(), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
-            throw new Stop("プログラムを置き換えられません。Claude Codeを閉じてから、もう一度実行してください: " + e.getMessage());
+            throw new Stop("プログラムを置き換えられません。DB MCP を使っているアプリを閉じてから、もう一度実行してください: " + e.getMessage());
         } finally {
             Files.deleteIfExists(temp);
         }
@@ -71,7 +78,7 @@ final class Program {
                 + "\"%DB_MCP_JAVA%\" " + options + " -jar \"%~dp0..\\app\\db-mcp.jar\" %*\r\n";
     }
 
-    /** Claude Codeが起動するコマンド。Windowsでは .cmd を直接起動できないので、Javaを直接呼ぶ。 */
+    /** アプリが起動するコマンド。Windowsでは .cmd を直接起動できないので、Javaを直接呼ぶ。 */
     List<String> serveCommand() {
         if (!WINDOWS) return List.of(script().toString(), "serve");
         List<String> c = new ArrayList<>(List.of(java()));
@@ -80,8 +87,22 @@ final class Program {
         return c;
     }
 
-    /** Claude Codeに登録されているコマンドが、このプログラムのものか。 */
-    boolean isServeCommand(List<String> command) {
-        return command.contains("serve") && command.stream().anyMatch(a -> a.equals(script().toString()) || a.equals(jar().toString()));
+    /** アプリの設定に書く、起動のしかた。 */
+    ObjectNode entry() {
+        List<String> command = serveCommand();
+        ObjectNode n = JsonMapper.shared().createObjectNode().put("command", command.getFirst());
+        ArrayNode args = n.putArray("args");
+        command.subList(1, command.size()).forEach(args::add);
+        return n;
+    }
+
+    /** アプリの設定の mcpServers に、このプログラムが登録されているか。 */
+    Registration registration(JsonNode settings) {
+        JsonNode n = settings.path("mcpServers").path(NAME);
+        if (n.isMissingNode()) return Registration.MISSING;
+        List<String> command = new ArrayList<>(List.of(n.path("command").asString("")));
+        n.path("args").forEach(a -> command.add(a.asString("")));
+        boolean ours = command.contains("serve") && command.stream().anyMatch(a -> a.equals(script().toString()) || a.equals(jar().toString()));
+        return ours ? Registration.OK : Registration.OTHER;
     }
 }

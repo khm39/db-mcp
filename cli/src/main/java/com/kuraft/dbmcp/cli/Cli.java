@@ -8,7 +8,9 @@ import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import picocli.AutoComplete;
 import picocli.CommandLine;
@@ -110,13 +112,16 @@ final class Cli implements Runnable {
         }
     }
 
-    @Command(name = "setup", description = "Claude Codeへの登録と設定をまとめて行う")
+    @Command(name = "setup", description = "アプリに登録して、使えるようにする")
     private static final class SetupCommand implements Callable<Integer> {
         private static final class Mode {
             @Option(names = "--check", description = "足りない設定がないかを調べる。何も変えない") boolean check;
             @Option(names = "--remove", description = "登録と設定を外す。接続先とパスワードは残す") boolean remove;
+            @Option(names = "--yes", description = "確認しないで登録する。--client も要る") boolean yes;
         }
 
+        @Option(names = "--client", paramLabel = "<アプリ>", split = ",", description = "登録先: ${COMPLETION-CANDIDATES}。コンマで区切って複数書ける。なければ尋ねる。other は、貼り付ける設定を表示する")
+        Set<Setup.Client> clients = EnumSet.noneOf(Setup.Client.class);
         @ArgGroup Mode mode = new Mode();
         private final Context context;
 
@@ -124,14 +129,21 @@ final class Cli implements Runnable {
 
         @Override public Integer call() throws IOException {
             Setup setup = setup(context);
-            if (mode.check) return setup.check(System.out::println) ? 0 : 1;
-            if (mode.remove) setup.remove(context.terminal());
-            else setup.install(context.terminal());
+            if (mode.check) return setup.check(clients, System.out::println) ? 0 : 1;
+            if (mode.remove) {
+                setup.remove(clients, context.terminal());
+            } else if (mode.yes) {
+                if (clients.isEmpty()) throw new Stop("--yes を使うときは、登録先を --client で指定してください");
+                setup.install(clients, (question, fallback) -> true, System.out::println);
+            } else {
+                Terminal t = context.terminal();
+                setup.install(clients.isEmpty() ? setup.choose(t) : clients, t::confirm, t::print);
+            }
             return 0;
         }
     }
 
-    private static Setup setup(Context context) {
+    private static Setup setup(Context context) throws IOException {
         return new Setup(context.home(), System.getenv(), Path.of(System.getProperty("user.home")), Context.runningJar());
     }
 
@@ -241,7 +253,7 @@ final class Cli implements Runnable {
             if (writeTest) return doctor.writeTest(name, context.terminal()) ? 0 : 1;
             Doctor.Account a = doctor.check(name);
             System.out.println();
-            setup(context).check(System.out::println);
+            setup(context).check(Set.of(), System.out::println);
             return a == Doctor.Account.FAILED ? 1 : 0;
         }
     }

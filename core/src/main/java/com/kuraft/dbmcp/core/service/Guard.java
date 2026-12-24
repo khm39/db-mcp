@@ -92,7 +92,7 @@ final class Guard {
     void requireForm(Caller caller, Map<String, Object> record) throws DbmcpException {
         if (caller.approver().available()) return;
         record.put("decision", "unavailable");
-        throw new DbmcpException(ErrorCode.APPROVAL_UNAVAILABLE, "この操作には利用者の確認が要りますが、確認のフォームを出せません");
+        throw new DbmcpException(ErrorCode.APPROVAL_UNAVAILABLE, "この操作には利用者の確認が要りますが、このアプリは確認のフォームに対応していません");
     }
 
     /**
@@ -138,11 +138,12 @@ final class Guard {
             record.put("decision", switch (answer) {
                 case ONCE -> "once";
                 case SESSION -> "session";
-                case DENIED -> "declined";
+                case DENIED, DECLINED -> "declined";
                 case NO_ANSWER -> "noAnswer";
             });
             caller.cancellation().check();
             if (answer == Answer.DENIED) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "利用者が許可しませんでした");
+            if (answer == Answer.DECLINED) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "利用者が断ったか、アプリが確認のフォームを出さずに断りました");
             if (answer == Answer.NO_ANSWER) throw new DbmcpException(ErrorCode.APPROVAL_DECLINED, "利用者の答えがありませんでした");
             if (answer == Answer.SESSION && offerSession) q.kinds.forEach(k -> sessions.grant(caller.session(), e.name(), k, fingerprint));
         } catch (IOException x) {

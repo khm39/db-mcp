@@ -70,7 +70,7 @@ final class Connections {
             Doctor.Account result = verify(c, passwords);
             t.print("");
             t.print(result == Doctor.Account.FAILED ? "登録は残してあります。直した後に db-mcp doctor " + name + " で確かめてください"
-                    : "使えるようになりました。Claude Codeの再起動は要りません");
+                    : "使えるようになりました。アプリの再起動は要りません");
         }
     }
 
@@ -235,7 +235,7 @@ final class Connections {
                 if (!kept) SecureFiles.write(file, before);
             }
         }
-        t.print("登録しました。Claude Codeの再起動は要りません");
+        t.print("登録しました。アプリの再起動は要りません");
         new Doctor(store, workerJar, t::print).check(name);
     }
 

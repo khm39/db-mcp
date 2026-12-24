@@ -1,11 +1,10 @@
 package com.kuraft.dbmcp.cli;
 
+import static com.kuraft.dbmcp.cli.JsonFile.object;
+
+import com.kuraft.dbmcp.cli.JsonFile.UnusableException;
 import java.util.ArrayList;
 import java.util.List;
-import tools.jackson.core.JacksonException;
-import tools.jackson.core.util.DefaultIndenter;
-import tools.jackson.core.util.DefaultPrettyPrinter;
-import tools.jackson.core.util.Separators;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -20,21 +19,10 @@ final class ClaudeSettings {
     private final List<String> deny;
     final List<String> changes = new ArrayList<>();
 
-    /** 直し方が分からない形なので、触らない。 */
-    static final class UnusableException extends Exception {
-        UnusableException(String message) { super(message, null, false, false); }
-    }
-
     /** homeRule は、権限のルールで ~/.db-mcp を表す書き方。 */
-    ClaudeSettings(String text, String homeRule) throws UnusableException {
+    ClaudeSettings(ObjectNode root, String homeRule) {
+        this.root = root;
         this.deny = List.of("mcp__db-mcp__sync_session", "Read(" + homeRule + "/**)", "Edit(" + homeRule + "/**)", "Bash(db-mcp *)");
-        try {
-            JsonNode n = text == null || text.isBlank() ? JSON.createObjectNode() : JSON.readTree(text);
-            if (!(n instanceof ObjectNode o)) throw new UnusableException("中身が { } の形ではありません");
-            root = o;
-        } catch (JacksonException e) {
-            throw new UnusableException("正しいJSONではありません（" + e.getLocation().getLineNr() + "行目）");
-        }
     }
 
     void add() throws UnusableException {
@@ -57,19 +45,6 @@ final class ClaudeSettings {
             for (String event : List.of("PreToolUse", "SessionEnd")) removeHook(hooks, event);
             if (hooks.isEmpty()) root.remove("hooks");
         }
-    }
-
-    String text() {
-        DefaultIndenter indent = new DefaultIndenter("  ", "\n");
-        return JSON.writer().with(new DefaultPrettyPrinter().withObjectIndenter(indent).withArrayIndenter(indent)
-                .withSeparators(Separators.createDefaultInstance().withObjectNameValueSpacing(Separators.Spacing.AFTER))).writeValueAsString(root) + "\n";
-    }
-
-    private static ObjectNode object(ObjectNode parent, String key) throws UnusableException {
-        JsonNode n = parent.get(key);
-        if (n == null) return parent.putObject(key);
-        if (n instanceof ObjectNode o) return o;
-        throw new UnusableException(key + " の形が、知っているものと違います");
     }
 
     private static ArrayNode array(ObjectNode parent, String key, String path) throws UnusableException {
